@@ -64,6 +64,7 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
     private bool $eligible = false;
     private ?string $targetPath = null;
     private ?string $gzipPath = null;
+    private string $purgeGeneration = '';
     private ?string $rejectionReason = null;
 
     public function __construct(array $config, ?SiteRouter $router = null)
@@ -150,6 +151,7 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
         }
 
         $this->gzipPath = $this->params->get('write_gzip', 0) ? $this->targetPath . '_gzip' : null;
+        $this->purgeGeneration = CacheOperations::generation((string) $this->params->get('cache_root', '/var/cache/joomla-maxcache'));
         $this->eligible = true;
         $this->emitDebugHeaders('eligible');
     }
@@ -222,6 +224,12 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
 
         if ($artifact === null) {
             $this->rejectResponse($rejection);
+            return;
+        }
+
+        // The content was read before the purge: storing it would bring the old page back.
+        if (CacheOperations::generation((string) $this->params->get('cache_root', '/var/cache/joomla-maxcache')) !== $this->purgeGeneration) {
+            $this->emitDebugHeaders('purged-meanwhile');
             return;
         }
 
@@ -374,10 +382,10 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
 
     public function onContentAfterSave(AfterSaveEvent $event): void
     {
-        $context = $event->getContext();
+        $context = self::purgeContext($event->getContext());
         $item = $event->getItem();
 
-        if (!\in_array($context, ['com_content.article', 'com_menus.item'], true) || !\is_object($item)) {
+        if ($context === null || !\is_object($item)) {
             return;
         }
 
@@ -386,9 +394,9 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
 
     public function onContentChangeState(Event $event): void
     {
-        $context = (string) $event->getArgument('context', '');
+        $context = self::purgeContext((string) $event->getArgument('context', ''));
 
-        if (!\in_array($context, ['com_content.article', 'com_menus.item'], true)) {
+        if ($context === null) {
             return;
         }
 
@@ -401,10 +409,10 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
 
     public function onContentAfterDelete(Event $event): void
     {
-        $context = (string) $event->getArgument('context', '');
+        $context = self::purgeContext((string) $event->getArgument('context', ''));
         $item = $event->getArgument('item');
 
-        if (!\in_array($context, ['com_content.article', 'com_menus.item'], true) || !\is_object($item)) {
+        if ($context === null || !\is_object($item)) {
             return;
         }
 
@@ -460,7 +468,30 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
         $event->setArgument('result', $result);
     }
 
+    private static function purgeContext(string $context): ?string
+    {
+        return match ($context) {
+            // Joomla names the front-end article editor after its form.
+            'com_content.article', 'com_content.form' => 'com_content.article',
+            'com_menus.item' => $context,
+            default => null,
+        };
+    }
+
     private function purgeChangedItems(string $context, array $items): void
+    {
+        try {
+            $this->purgePagesOfItems($context, array_filter($items, 'is_object'));
+        } catch (\Throwable $exception) {
+            // The content is already saved: say that visitors may still get the old page.
+            $this->getApplication()->enqueueMessage(
+                'MAx Cache could not remove the stored pages of this change: ' . $exception->getMessage(),
+                'warning'
+            );
+        }
+    }
+
+    private function purgePagesOfItems(string $context, array $items): void
     {
         if ($this->params->get('purge_strategy', 'targeted') === 'full') {
             if ($this->shouldRunFullPurgeForContentChange()) {
@@ -470,48 +501,33 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
             return;
         }
 
-        if ($items === []) {
+        $paths = [];
+        $home = false;
+
+        foreach ($items as $item) {
+            // Joomla also uses the home item for pages without a menu item of their own.
+            if ($context === 'com_menus.item' && (int) ($item->home ?? 0) === 1) {
+                $this->purgeAll();
+                return;
+            }
+
+            $resolved = PurgePathResolver::resolve($context, $item);
+            $paths = array_merge($paths, $resolved['paths']);
+            $home = $home || $resolved['home'];
+        }
+
+        if ($paths === []) {
             $this->purgeAll();
             return;
         }
 
-        $paths = [];
-        $aliases = [];
-
-        foreach ($items as $item) {
-            if (!\is_object($item)) {
-                continue;
-            }
-
-            $paths = array_merge($paths, PurgePathResolver::resolve($context, $item));
-
-            $alias = isset($item->alias) && \is_string($item->alias) ? trim($item->alias) : '';
-
-            if ($alias !== '') {
-                $aliases[] = $alias;
-            }
-        }
-
-        $paths = array_values(array_unique(array_filter($paths, static fn ($path): bool => \is_string($path) && trim($path) !== '')));
-
-        $root = (string) $this->params->get('cache_root', '/var/cache/joomla-maxcache');
-
-        if ($paths !== []) {
-            TargetedPurge::purgePaths($root, $this->getKnownHosts(), $paths);
-            return;
-        }
-
-        $aliases = array_values(array_unique(array_filter($aliases, static fn (string $alias): bool => $alias !== '')));
-
-        if ($aliases !== []) {
-            foreach ($aliases as $alias) {
-                TargetedPurge::purgeAlias($root, $alias);
-            }
-
-            return;
-        }
-
-        $this->purgeAll();
+        JoomlaCacheCleaner::cleanStructuredData();
+        TargetedPurge::purge(
+            (string) $this->params->get('cache_root', '/var/cache/joomla-maxcache'),
+            $this->getKnownHosts(),
+            $paths,
+            $home ? PurgePathResolver::homePaths() : []
+        );
     }
 
     private function shouldRunFullPurgeForContentChange(): bool
@@ -962,7 +978,7 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
     {
         $userAgent = (string) $this->getApplication()->getInput()->server->getString('HTTP_USER_AGENT', '');
 
-        return (bool) preg_match('#Mobile|Android|iPhone|iPad|Opera Mini|IEMobile#i', $userAgent);
+        return (bool) preg_match('#' . CachePathBuilder::MOBILE_USER_AGENTS . '#i', $userAgent);
     }
 
     private function responseSupportsStaticWrite(): bool
@@ -1059,6 +1075,7 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
         $result = ['root' => $root, 'removed' => false, 'files' => 0, 'bytes' => 0, 'skipped' => 'unsafe_root'];
 
         if ($root !== '' && CacheOperations::isSafeRoot($root, \defined('JPATH_ROOT') ? JPATH_ROOT : null)) {
+            JoomlaCacheCleaner::cleanStructuredData();
             $result = CacheOperations::purge($root, \defined('JPATH_ROOT') ? JPATH_ROOT : null);
         }
 
@@ -1094,7 +1111,12 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
             return;
         }
 
-        $this->purgeAll();
+        try {
+            $this->purgeAll();
+        } catch (\Throwable $exception) {
+            // Never answer a visitor with an error page for this; retry after the interval.
+            $this->touchFullPurgeMarker();
+        }
     }
 
     private function usesRegularLabsAutomation(): bool

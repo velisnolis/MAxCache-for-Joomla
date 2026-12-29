@@ -24,6 +24,7 @@ final class Pkg_MaxcacheInstallerScript extends InstallerScript
     public function postflight(string $type, $parent): bool
     {
         $this->applyDetectedLanguageDefaults($type);
+        $this->removeFrontControllerPages($type);
         $this->enableCompanionPlugins($type);
         $this->moveMaxcachePluginToLast();
         $this->invalidatePluginMetadataCache($type);
@@ -133,6 +134,66 @@ final class Pkg_MaxcacheInstallerScript extends InstallerScript
         } catch (\Throwable $exception) {
             // Keep installation resilient if defaults could not be inferred.
         }
+    }
+
+    /**
+     * Versions before 0.1.45 stored the home page of /index.php, and the server gave it
+     * to visitors of every URL without a stored page.
+     */
+    private function removeFrontControllerPages(string $type): void
+    {
+        if ($type !== 'update') {
+            return;
+        }
+
+        try {
+            /** @var DatabaseInterface $db */
+            $db = Factory::getContainer()->get(DatabaseInterface::class);
+            $db->setQuery($db->getQuery(true)
+                ->select($db->quoteName('params'))
+                ->from($db->quoteName('#__extensions'))
+                ->where($db->quoteName('type') . ' = ' . $db->quote('plugin'))
+                ->where($db->quoteName('folder') . ' = ' . $db->quote('system'))
+                ->where($db->quoteName('element') . ' = ' . $db->quote('maxcache')));
+            $params = json_decode((string) $db->loadResult(), true);
+
+            self::deleteFrontControllerPages((string) ($params['cache_root'] ?? ''));
+        } catch (\Throwable $exception) {
+            Factory::getApplication()->enqueueMessage(
+                'MAx Cache could not remove the stored copy of /index.php. Purge the whole cache: ' . $exception->getMessage(),
+                'warning'
+            );
+        }
+    }
+
+    public static function deleteFrontControllerPages(string $cacheRoot): int
+    {
+        $deleted = 0;
+
+        if ($cacheRoot === '' || !is_dir($cacheRoot)) {
+            return $deleted;
+        }
+
+        $files = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($cacheRoot, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::LEAVES_ONLY,
+            \RecursiveIteratorIterator::CATCH_GET_CHILD
+        );
+
+        foreach ($files as $file) {
+            // Pages below /index.php/ belong to sites without URL rewriting and are correct.
+            if (preg_match('#/index\.php/index[^/]*\.html(?:_gzip)?$#', $file->getPathname()) !== 1) {
+                continue;
+            }
+
+            if (!@unlink($file->getPathname()) && is_file($file->getPathname())) {
+                throw new \RuntimeException('Could not delete ' . $file->getPathname());
+            }
+
+            $deleted++;
+        }
+
+        return $deleted;
     }
 
     private function normalizeEscapedTextareaDefaults(array &$params): bool

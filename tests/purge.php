@@ -1,0 +1,245 @@
+<?php
+
+declare(strict_types=1);
+
+// Purges as the site sees them: content saved in the administrator, pages being
+// rendered while a purge runs, and several processes writing during a full purge.
+
+require_once __DIR__ . '/fixtures/joomla-runtime.php';
+
+use Joomla\CMS\Event\Application\AfterRouteEvent;
+use Joomla\CMS\Event\Application\BeforeRespondEvent;
+use Joomla\CMS\Event\Model\AfterSaveEvent;
+use Joomla\CMS\Factory;
+use Joomla\CMS\Uri\Uri;
+use MaxcacheTests\Application;
+use MaxcacheTests\Identity;
+use MaxcacheTests\Input;
+use Vendor\Plugin\System\Maxcache\Extension\Maxcache;
+use Vendor\Plugin\System\Maxcache\Support\AtomicFileWriter;
+use Vendor\Plugin\System\Maxcache\Support\CacheOperations;
+use Vendor\Plugin\System\Maxcache\Support\CachePathBuilder;
+use Vendor\Plugin\System\Maxcache\Support\DirectoryOperations;
+
+define('_JEXEC', 1);
+define('JPATH_ROOT', sys_get_temp_dir() . '/maxcache-purge-' . bin2hex(random_bytes(8)));
+define('JPATH_ADMINISTRATOR', JPATH_ROOT . '/administrator');
+define('JPATH_CACHE', JPATH_ROOT . '/administrator/cache');
+const CACHE_ROOT = JPATH_ROOT . '/maxcache';
+mkdir(JPATH_CACHE, 0700, true);
+$parent = getmypid();
+register_shutdown_function(static function () use ($parent): void {
+    if (getmypid() === $parent) {
+        DirectoryOperations::delete(JPATH_ROOT);
+    }
+});
+
+spl_autoload_register(static function (string $class): void {
+    $prefix = 'Vendor\\Plugin\\System\\Maxcache\\';
+    if (str_starts_with($class, $prefix)) {
+        require __DIR__ . '/../pkg_maxcache/packages/plg_system_maxcache/src/'
+            . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+    }
+});
+
+$failures = [];
+$assertions = 0;
+
+function check(string $label, mixed $expected, mixed $actual): void
+{
+    global $failures, $assertions;
+    ++$assertions;
+    if ($expected !== $actual) {
+        $failures[] = $label . ': expected ' . var_export($expected, true) . ', got ' . var_export($actual, true);
+    }
+}
+
+function plugin(string $client, string $request = '/', array $params = []): array
+{
+    Uri::$request = $request;
+    $app = new Application($client, new Input([], $request), new Identity());
+    Factory::$application = $app;
+    $plugin = new Maxcache(['params' => $params + ['cache_root' => CACHE_ROOT, 'site_hosts' => 'example.test', 'debug_headers' => 1]]);
+    $plugin->setApplication($app);
+    $plugin->setDispatcher(new class {
+        public function dispatch(string $name, object $event): object { return $event; }
+    });
+
+    return [$plugin, $app];
+}
+
+/** The artifact the writer creates for a public URL. */
+function store(string $path): string
+{
+    $file = CachePathBuilder::build(['cache_root' => CACHE_ROOT, 'host' => 'example.test', 'request_path' => $path,
+        'scheme' => 'https', 'vary_language' => 1, 'language_sefs' => ['ca', 'es']]);
+    DirectoryOperations::ensurePublicCache(\dirname($file));
+    AtomicFileWriter::write($file, 'old');
+
+    return $file;
+}
+
+/** @return string[] URLs whose stored page survives the save. */
+function survivors(array $urls, string $context, array $item, array $params = []): array
+{
+    CacheOperations::purge(CACHE_ROOT);
+    $files = array_combine($urls, array_map('store', $urls));
+    [$plugin] = plugin('administrator', '/administrator/index.php', $params);
+    $plugin->onContentAfterSave(new AfterSaveEvent('onContentAfterSave', ['context' => $context, 'subject' => (object) $item]));
+    clearstatcache();
+
+    return array_keys(array_filter($files, 'is_file'));
+}
+
+mkdir(CACHE_ROOT);
+$languages = [['sef' => 'ca'], ['sef' => 'es']];
+$article = ['id' => 42, 'catid' => 3, 'alias' => 'hola-mon', 'language' => '*'];
+
+// Single language, SEF paths with and without ids, and the .html suffix.
+Factory::$tables = ['#__languages' => [['sef' => 'ca']], '#__menu' => []];
+check('saving an article purges it wherever its category is published', ['/', '/noticies', '/noticies/hola-mon-2'],
+    survivors(['/', '/noticies', '/noticies/hola-mon', '/noticies/42-hola-mon', '/noticies/hola-mon.html',
+        '/index.php/noticies/hola-mon', '/noticies/hola-mon-2'], 'com_content.article', $article));
+
+// The menu item of an article has its own path, usually different from the alias.
+Factory::$tables['#__menu'] = [['path' => 'empresa/qui-som', 'home' => 0]];
+check('saving an article purges the menu items that show it', ['/', '/qui-som', '/empresa'],
+    survivors(['/', '/qui-som', '/empresa', '/empresa/qui-som', '/empresa/qui-som.html', '/index.php/empresa/qui-som'],
+        'com_content.article', $article));
+
+// Multilingual: the menu path never carries the language prefix.
+Factory::$tables['#__languages'] = $languages;
+check('saving an article purges it under every language prefix', ['/ca', '/es', '/ca/empresa'],
+    survivors(['/ca', '/es', '/ca/empresa', '/ca/empresa/qui-som', '/es/empresa/qui-som', '/ca/bloc/hola-mon', '/index.php/ca/bloc/hola-mon'],
+        'com_content.article', $article));
+
+// An article shown by a home menu item lives at / or /<language>.
+Factory::$tables['#__menu'] = [['path' => 'inici', 'home' => 1]];
+check('saving the home article purges the home pages and nothing below them', ['/contacte', '/ca/contacte'],
+    survivors(['/', '/ca', '/es', '/index.php/es', '/contacte', '/ca/contacte'], 'com_content.article', $article));
+
+// The front-end editor saves the same article under another context.
+Factory::$tables['#__menu'] = [];
+check('saving an article from the front end purges it too', ['/ca/bloc'],
+    survivors(['/ca/bloc', '/ca/bloc/hola-mon'], 'com_content.form', $article));
+
+// Joomla would hand its stored copy of the old structured data to the next page.
+Factory::$cleanedCacheGroups = [];
+survivors([], 'com_content.article', $article);
+check('saving an article renews the structured data Joomla keeps', ['clean schemaorg'], Factory::$cleanedCacheGroups);
+
+// Updating removes the page of /index.php that older versions stored, and only that one.
+eval('namespace Joomla\\CMS\\Installer; class InstallerScript {}');
+require __DIR__ . '/../pkg_maxcache/script.php';
+CacheOperations::purge(CACHE_ROOT);
+foreach (['', '/index.php', '/sub/index.php', '/index.php/ca', '/contacte'] as $path) {
+    mkdir(CACHE_ROOT . '/example.test' . $path, 0755, true);
+    touch(CACHE_ROOT . '/example.test' . $path . '/index-https.html');
+}
+touch(CACHE_ROOT . '/example.test/index.php/index-mobile-https.html_gzip');
+check('updating deletes the stored copies of /index.php', 3, \Pkg_MaxcacheInstallerScript::deleteFrontControllerPages(CACHE_ROOT));
+check('updating keeps the other pages', [true, true, true, false], array_map(
+    static fn (string $path): bool => is_file(CACHE_ROOT . '/example.test' . $path . '/index-https.html'),
+    ['', '/index.php/ca', '/contacte', '/index.php']
+));
+check('updating without a cache root deletes nothing', 0, \Pkg_MaxcacheInstallerScript::deleteFrontControllerPages(''));
+
+// Menu items.
+Factory::$tables['#__menu'] = [];
+check('saving a menu item purges its page and its children', ['/ca', '/ca/contacte'],
+    survivors(['/ca', '/ca/contacte', '/ca/serveis', '/ca/serveis/web', '/ca/serveis.html'], 'com_menus.item',
+        ['id' => 7, 'path' => 'serveis', 'alias' => 'serveis', 'home' => 0]));
+check('saving a home menu item purges everything', [],
+    survivors(['/', '/ca', '/ca/contacte'], 'com_menus.item', ['id' => 1, 'path' => 'inici', 'alias' => 'inici', 'home' => 1]));
+check('other content types purge nothing', ['/ca'],
+    survivors(['/ca'], 'com_users.user', ['id' => 1, 'alias' => 'ca']));
+
+// A failing purge must not turn a saved article into an error page.
+if (\function_exists('posix_geteuid') && posix_geteuid() !== 0) {
+    $file = store('/bloqueig/hola-mon');
+    chmod(CACHE_ROOT, 0500);
+    [$plugin, $app] = plugin('administrator');
+    $plugin->onContentAfterSave(new AfterSaveEvent('onContentAfterSave', ['context' => 'com_content.article', 'subject' => (object) $article]));
+    chmod(CACHE_ROOT, 0755);
+    check('a failed purge warns the editor', 'warning', $app->messages[0][1] ?? null);
+    check('a failed purge keeps the stored page', true, is_file($file));
+}
+
+// A page rendered from content read before a purge must not be stored after it.
+foreach ([
+    'full purge' => static fn () => CacheOperations::purge(CACHE_ROOT),
+    'targeted purge' => static function () use ($article): void {
+        [$editor] = plugin('administrator');
+        $editor->onContentAfterSave(new AfterSaveEvent('onContentAfterSave', ['context' => 'com_content.article', 'subject' => (object) $article]));
+    },
+    'no purge' => static fn () => null,
+] as $label => $purge) {
+    CacheOperations::purge(CACHE_ROOT);
+    [$visitor, $app] = plugin('site', '/bloc/hola-mon');
+    $visitor->onAfterRoute(new AfterRouteEvent('onAfterRoute', ['subject' => $app]));
+    $purge();
+    Uri::$request = '/bloc/hola-mon';
+    Factory::$application = $app;
+    $app->body = '<html>old content</html>';
+    $visitor->onBeforeRespond(new BeforeRespondEvent('onBeforeRespond', ['subject' => $app]));
+    check($label . ' during a render decides whether the page is stored', $label === 'no purge',
+        is_file(CACHE_ROOT . '/example.test/bloc/hola-mon/index-https.html'));
+}
+
+// Visitors keep writing pages while the purge runs.
+if (\function_exists('pcntl_fork')) {
+    $end = microtime(true) + 2;
+    $children = [];
+
+    for ($worker = 0; $worker < 3; ++$worker) {
+        $pid = pcntl_fork();
+
+        if ($pid === 0) {
+            while (microtime(true) < $end) {
+                $directory = CACHE_ROOT . '/example.test/p' . random_int(0, 200);
+
+                if (DirectoryOperations::ensurePublicCache($directory)) {
+                    AtomicFileWriter::write($directory . '/index-https.html', str_repeat('x', 20000));
+                }
+
+                usleep(1000);
+            }
+
+            exit(0);
+        }
+
+        $children[] = $pid;
+    }
+
+    $purges = 0;
+    $errors = [];
+
+    while (microtime(true) < $end) {
+        try {
+            CacheOperations::purge(CACHE_ROOT);
+            ++$purges;
+        } catch (\Throwable $exception) {
+            $errors[] = $exception->getMessage();
+        }
+
+        usleep(50000);
+    }
+
+    foreach ($children as $pid) {
+        pcntl_waitpid($pid, $status);
+    }
+
+    check('a full purge survives concurrent writers', [], array_slice($errors, 0, 3));
+    check('the concurrent purge check really ran', true, $purges > 5);
+    CacheOperations::purge(CACHE_ROOT);
+    check('nothing is left after the last purge', 0, CacheOperations::stats(CACHE_ROOT)['files']);
+    check('no temporary directories are left after concurrent purges', [], glob(CACHE_ROOT . '/.purge-*'));
+} else {
+    echo "Concurrent purge check: SKIPPED (pcntl not available)\n";
+}
+
+echo 'Purge tests: ' . $assertions . " assertions\n";
+if ($failures !== []) {
+    fwrite(STDERR, implode("\n", $failures) . "\n");
+    exit(1);
+}

@@ -8,53 +8,71 @@
 namespace Vendor\Plugin\System\Maxcache\Support;
 
 use Joomla\CMS\Factory;
-use Joomla\CMS\Router\Route;
-use Joomla\Component\Content\Site\Helper\RouteHelper as ContentRouteHelper;
+use Joomla\CMS\Uri\Uri;
 use Joomla\Database\DatabaseInterface;
 
 \defined('_JEXEC') or die;
 
 /**
- * Maps a changed article or menu item to the public paths whose artifacts are stale.
+ * Maps a changed article or menu item to the ends of the public paths that show it.
+ *
+ * The administrator has no site router, and rebuilding one there would also have to
+ * repeat the Language Filter rules. The end of the path is the same in every language
+ * and URL configuration, so TargetedPurge looks for it among the stored pages.
  */
 final class PurgePathResolver
 {
     /**
-     * @return string[]
+     * @return array{paths: string[], home: bool} "home" when a home menu item shows the article.
      */
     public static function resolve(string $context, object $item): array
     {
+        if ($context === 'com_menus.item') {
+            return ['paths' => self::nonEmpty([$item->path ?? '']), 'home' => false];
+        }
+
+        $id = (int) ($item->id ?? 0);
+        $alias = trim((string) ($item->alias ?? ''));
+        $menuItems = self::menuItemsForArticle($id);
+
+        return [
+            // Article URLs end in the alias, or in "id-alias" when ids are kept in URLs.
+            'paths' => self::nonEmpty([
+                $alias,
+                $alias !== '' && $id > 0 ? $id . '-' . $alias : '',
+                ...array_map(static fn (object $menuItem): string => (string) $menuItem->path, $menuItems),
+            ]),
+            'home' => array_filter($menuItems, static fn (object $menuItem): bool => (int) $menuItem->home === 1) !== [],
+        ];
+    }
+
+    /**
+     * Every public path of a home page: one per language, with and without index.php.
+     *
+     * @return string[]
+     */
+    public static function homePaths(): array
+    {
+        $base = rtrim(Uri::root(true), '/');
         $paths = [];
 
-        if ($context === 'com_menus.item') {
-            if (isset($item->path) && \is_string($item->path) && trim($item->path) !== '') {
-                $paths[] = '/' . trim($item->path, '/');
-            }
-
-            if (isset($item->home) && (int) $item->home === 1) {
-                $paths[] = '/';
-            }
-
-            return array_values(array_unique($paths));
+        foreach (['', ...LanguageRoutingDetector::getPublishedLanguageSefs()] as $sef) {
+            $paths[] = $base . '/' . $sef;
+            $paths[] = $base . '/index.php/' . $sef;
         }
 
-        if ($context === 'com_content.article') {
-            if (
-                class_exists(ContentRouteHelper::class)
-                && isset($item->id, $item->catid)
-            ) {
-                $route = ContentRouteHelper::getArticleRoute((int) $item->id, (int) $item->catid, $item->language ?? '*');
-                $paths[] = parse_url(Route::_($route), PHP_URL_PATH) ?: '';
-            }
+        return $paths;
+    }
 
-            $paths = array_merge($paths, self::menuPathsForArticle((int) ($item->id ?? 0)));
-
-            if (isset($item->alias) && \is_string($item->alias) && trim($item->alias) !== '') {
-                $paths[] = '/' . trim($item->alias, '/');
-            }
-        }
-
-        return array_values(array_unique(array_filter($paths, static fn ($path): bool => \is_string($path))));
+    /**
+     * @return string[]
+     */
+    private static function nonEmpty(array $paths): array
+    {
+        return array_values(array_unique(array_filter(
+            array_map(static fn ($path): string => trim((string) $path, "/ \t\n\r"), $paths),
+            static fn (string $path): bool => $path !== ''
+        )));
     }
 
     /**
@@ -110,9 +128,9 @@ final class PurgePathResolver
     }
 
     /**
-     * @return string[]
+     * @return object[]
      */
-    private static function menuPathsForArticle(int $articleId): array
+    private static function menuItemsForArticle(int $articleId): array
     {
         if ($articleId <= 0) {
             return [];
@@ -122,7 +140,7 @@ final class PurgePathResolver
             /** @var DatabaseInterface $db */
             $db = Factory::getContainer()->get(DatabaseInterface::class);
             $query = $db->getQuery(true)
-                ->select($db->quoteName('path'))
+                ->select([$db->quoteName('path'), $db->quoteName('home')])
                 ->from($db->quoteName('#__menu'))
                 ->where($db->quoteName('published') . ' = 1')
                 ->where($db->quoteName('path') . ' <> ' . $db->quote(''))
@@ -134,7 +152,7 @@ final class PurgePathResolver
 
             $db->setQuery($query);
 
-            return array_map(static fn (string $path): string => '/' . trim($path, '/'), (array) $db->loadColumn());
+            return (array) $db->loadObjectList();
         } catch (\Throwable $exception) {
             return [];
         }

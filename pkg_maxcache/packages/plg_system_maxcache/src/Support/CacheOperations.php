@@ -11,6 +11,8 @@ namespace Vendor\Plugin\System\Maxcache\Support;
 
 final class CacheOperations
 {
+    private const GENERATION_FILE = '.generation';
+
     /**
      * @return array{exists: bool, files: int, bytes: int}
      */
@@ -35,7 +37,7 @@ final class CacheOperations
             );
 
             foreach ($iterator as $item) {
-                if (!$item->isFile() || $item->isLink()) {
+                if (!$item->isFile() || $item->isLink() || $item->getFilename() === self::GENERATION_FILE) {
                     continue;
                 }
 
@@ -118,9 +120,7 @@ final class CacheOperations
             throw new \RuntimeException('Refusing to purge unsafe MAx Cache root: ' . ($root !== '' ? $root : '(empty)'));
         }
 
-        $before = self::stats($root);
-
-        if (!$before['exists']) {
+        if (!is_dir($root)) {
             return [
                 'root' => $root,
                 'removed' => false,
@@ -129,37 +129,34 @@ final class CacheOperations
             ];
         }
 
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::CHILD_FIRST
-        );
+        self::renewGeneration($root);
+        // Apache must be able to enter the root; versions before 0.1.40 could create it closed.
+        @chmod($root, 0755);
+        $paths = [];
 
-        foreach ($iterator as $item) {
-            $pathName = $item->getPathname();
-
-            if ($item->isLink() || $item->isFile()) {
-                if (!@unlink($pathName)) {
-                    throw new \RuntimeException('Could not remove MAx Cache file: ' . $pathName);
-                }
-
-                continue;
-            }
-
-            if (!@rmdir($pathName)) {
-                throw new \RuntimeException('Could not remove MAx Cache directory: ' . $pathName);
+        // The root itself stays, with the leftovers of any interrupted purge removed.
+        foreach (new \FilesystemIterator($root, \FilesystemIterator::SKIP_DOTS) as $item) {
+            if ($item->getFilename() !== self::GENERATION_FILE) {
+                $paths[] = $item->getPathname();
             }
         }
 
-        if (!@rmdir($root)) {
-            throw new \RuntimeException('Could not remove MAx Cache root: ' . $root);
-        }
+        return ['root' => $root, 'removed' => true] + DirectoryOperations::discard($root, $paths);
+    }
 
-        return [
-            'root' => $root,
-            'removed' => true,
-            'files' => $before['files'],
-            'bytes' => $before['bytes'],
-        ];
+    /**
+     * Identifies the last purge. A page rendered before it must not be stored after it:
+     * it may hold the content that the purge was removing, and stored pages do not expire.
+     */
+    public static function generation(string $path): string
+    {
+        return (string) @file_get_contents(self::normalizeRoot($path) . '/' . self::GENERATION_FILE);
+    }
+
+    /** Call before removing anything, so that pages being rendered are not stored. */
+    public static function renewGeneration(string $path): void
+    {
+        AtomicFileWriter::write(self::normalizeRoot($path) . '/' . self::GENERATION_FILE, bin2hex(random_bytes(8)), 0600);
     }
 
     public static function isSafeRoot(string $path, ?string $siteRoot = null): bool

@@ -29,7 +29,9 @@ RSForm's page cache exclusion listener.
 - `cache_root`: root directory for generated static files
 - `path_mode`: how the plugin builds a filesystem path
 - `vary_language`: create separate files per active site language
-- `vary_mobile`: create separate files per mobile/desktop split
+- `vary_mobile`: create separate files per mobile/desktop split. The server snippet
+  asks for the `-mobile` file only when this is on: `mod_maxcache` has no fallback to
+  the shared page when the mobile file does not exist
 - `bypass_cookies`: requests with these cookies skip static cache delivery
 - `allowed_query_params`: reserved for future query-key support; currently ignored
   because all requests with query parameters bypass static writes and generated
@@ -98,6 +100,20 @@ Article and menu item save, state change and delete invalidate the affected URLs
 (`targeted`) or the whole tree (`full`). Category and module changes have no hook of
 their own yet. Saving the plugin's own settings cleans Joomla's caches but does not
 purge static files.
+
+A targeted purge does not rebuild public URLs. The administrator lacks the site's
+routing rules (the Language Filter only adds its prefix on the site), so
+`PurgePathResolver` returns the end of the path, which is the same in every language
+and SEF setting: the article alias, `id-alias` and the paths of the menu items that
+show it. `TargetedPurge` removes the stored directories that end that way under the
+known hosts. It can remove an unrelated page with the same alias, which is stored
+again on its next visit.
+
+Both purges rename what they remove into a private `.purge-*` directory inside the
+cache root and delete it from there, so visitors never write in a tree that is being
+deleted. Each purge also renews `.generation` in the cache root. A request reads it
+before Joomla loads the content and again before writing, and does not store the page
+if it changed.
 
 ## Server role split
 

@@ -71,6 +71,18 @@ namespace Joomla\CMS\Event\Application {
     class AfterRespondEvent extends \Joomla\Event\Event {}
 }
 
+namespace Joomla\CMS\Event\Model {
+    class AfterSaveEvent extends \Joomla\Event\Event
+    {
+        public function getContext(): string { return $this->getArgument('context'); }
+        public function getItem(): object { return $this->getArgument('subject'); }
+    }
+}
+
+namespace Joomla\Database {
+    interface DatabaseInterface {}
+}
+
 namespace Joomla\CMS\Event\PageCache {
     class GetKeyEvent extends \Joomla\Event\Event {}
     class IsExcludedEvent extends \Joomla\Event\Event {}
@@ -120,6 +132,7 @@ namespace Joomla\CMS {
     {
         public static object $application;
         public static int $cacheCleanCalls = 0;
+        public static array $cleanedCacheGroups = [];
 
         public static function getApplication(): object
         {
@@ -131,9 +144,23 @@ namespace Joomla\CMS {
             return new \Joomla\Registry\Registry(['secret' => 'fixture-only-not-a-secret']);
         }
 
-        public static function getContainer(): never
+        /** Rows by table name. Null keeps database services unavailable. */
+        public static ?array $tables = null;
+
+        public static function getContainer(): object
         {
-            throw new \LogicException('Database services are intentionally unavailable in this fixture.');
+            if (self::$tables === null) {
+                throw new \LogicException('Database services are intentionally unavailable in this fixture.');
+            }
+
+            return new class {
+                public function get(string $service): object
+                {
+                    return $service === \Joomla\CMS\Cache\CacheControllerFactoryInterface::class
+                        ? new \MaxcacheTests\CacheControllerFactory()
+                        : new \MaxcacheTests\Database();
+                }
+            };
         }
 
         public static function getCache(...$arguments): object
@@ -219,7 +246,46 @@ namespace Joomla\CMS\Uri {
     }
 }
 
+namespace Joomla\CMS\Cache {
+    interface CacheControllerFactoryInterface {}
+}
+
 namespace MaxcacheTests {
+    /** Joomla's controllers answer clean() through __call(): method_exists() is false. */
+    class CacheControllerFactory implements \Joomla\CMS\Cache\CacheControllerFactoryInterface
+    {
+        public function createCacheController(string $type, array $options): object
+        {
+            return new class ($options['defaultgroup']) {
+                public function __construct(private string $group) {}
+
+                public function __call(string $name, array $arguments): mixed
+                {
+                    \Joomla\CMS\Factory::$cleanedCacheGroups[] = $name . ' ' . $this->group;
+                    return true;
+                }
+            };
+        }
+    }
+
+    /** Returns the rows of Factory::$tables for the queried table; conditions are not evaluated. */
+    class Database implements \Joomla\Database\DatabaseInterface
+    {
+        private string $table = '';
+
+        public function getQuery(bool $new = false): static { return $this; }
+        public function quoteName(string $name): string { return $name; }
+        public function quote(string $value): string { return $value; }
+        public function select(mixed $columns): static { return $this; }
+        public function from(string $table): static { $this->table = $table; return $this; }
+        public function where(string $condition): static { return $this; }
+        public function setQuery(mixed $query): static { return $this; }
+        public function loadObjectList(): array { return array_map(static fn (array $row): object => (object) $row, $this->rows()); }
+        public function loadColumn(): array { return array_map(static fn (array $row): mixed => reset($row), $this->rows()); }
+        public function loadResult(): mixed { return $this->loadColumn()[0] ?? null; }
+        private function rows(): array { return \Joomla\CMS\Factory::$tables[$this->table] ?? []; }
+    }
+
     class InputBag
     {
         public function __construct(private array $values = []) {}

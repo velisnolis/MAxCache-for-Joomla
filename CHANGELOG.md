@@ -3,6 +3,38 @@
 Release notes for MAxCache for Joomla, newest first. Each version is published as a
 GitHub release with the installable ZIP.
 
+## 0.1.45
+
+- **Computers no longer get the home page at other URLs.** A visit to `/index.php`
+  stored a page there, and since Joomla's rewrite rules turn every URL into
+  `/index.php` inside the server, it was served for every URL without a stored page:
+  pages excluded from the cache, pages not visited yet and missing pages. `/index.php`
+  is never stored now, and the update deletes the copies of earlier versions.
+- Phones get the static page on `mod_maxcache` servers. The generated snippet asked
+  for a mobile file for every phone, which the plugin only writes when **Vary by
+  Mobile** is on, so with the default settings every phone request was rendered by
+  Joomla. With the option on, tablets now use the mobile page in both the writer and
+  the server, and the Apache snippet picks the file for the visitor's device.
+- Targeted purge finds the changed page in every URL form. Saving an article or menu
+  item from the administrator left the old page stored when its URL had a language
+  prefix, a category or parent path, `index.php/` or `.html`, and when a home menu
+  item showed the article. Articles edited from the front end are purged as well.
+- A full purge no longer stops half way when a visitor stores a page meanwhile. Pages
+  are taken out of the cache at once and deleted afterwards; the cache directory
+  itself now stays. A page that was being rendered during any purge is not stored.
+- Purging changed content also clears the structured data (JSON-LD) that Joomla keeps
+  for a few minutes even with its cache off. The purged page was stored again with the
+  old headline in it.
+- If a purge fails while content is being saved, the editor sees a warning instead of
+  an error page.
+
+**Reapply the server snippet after updating** if the snippet mode is `mod_maxcache`:
+its status shows `outdated` until then and phones keep bypassing the cache. The Apache
+snippet only changes when **Vary by Mobile** is on. No purge is needed.
+
+Phones now share the stored page with computers. If the site prints different HTML for
+phones, turn **Vary by Mobile** on before reapplying the snippet.
+
 ## 0.1.44
 
 - With **Cache Pages with Forms** on, RSForm! Pro pages are stored while its
