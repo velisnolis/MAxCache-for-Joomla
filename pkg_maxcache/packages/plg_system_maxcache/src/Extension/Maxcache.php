@@ -966,6 +966,7 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
             'is_mobile' => $this->isMobileRequest(),
             'variant_suffix' => $this->getPagecacheVariantSuffix(),
             'language_sefs' => LanguageRoutingDetector::getPublishedLanguageSefs(),
+            'snippet_mode' => (string) $this->params->get('server_snippet_mode', 'mod_maxcache'),
         ]);
     }
 

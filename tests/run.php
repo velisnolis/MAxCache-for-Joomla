@@ -444,6 +444,36 @@ foreach (['/index.php', '/index.php/', '/sub/index.php', '/index%2Ephp', '//inde
 assertSameValue('pages below index.php keep theirs', '/cache/maxcache/www.planadevic.cat/index.php/llet/index-https.html',
     cachePath(['request_path' => '/index.php/llet']));
 
+// Names measured on the lab server: request each character, see which directory answers.
+foreach ([
+    '/qu%C3%A8-fem' => ['qu%c3%a8-fem', 'què-fem'],
+    '/qu%c3%a8-fem' => ['qu%c3%a8-fem', 'què-fem'],
+    '/què-fem' => ['qu%c3%a8-fem', 'què-fem'],
+    "/d%E2%80%99instal%C2%B7lacions" => ['d%e2%80%99instal%c2%b7lacions', 'd’instal·lacions'],
+    '/bon%20dia' => ['bon%20dia', 'bon dia'],
+    // Browsers send these signs as they are; one page must not get a file per spelling.
+    "/a,b'c(d)" => ["a,b'c(d)", "a,b'c(d)"],
+    '/a%2Cb%27c%28d%29' => ["a,b'c(d)", "a,b'c(d)"],
+    '/hola%2Dmon' => ['hola-mon', 'hola-mon'],
+    // Apache answers these with an error when the rule points to such a file.
+    '/100%25' => ['100%25', null],
+    '/a%3Fb' => ['a%3fb', null],
+    '/a%23b' => ['a%23b', null],
+    '/a%2Fb' => ['a%2fb', null],
+    '/a%0Ab' => ['a%0ab', null],
+] as $path => [$module, $apache]) {
+    foreach (['mod_maxcache' => $module, 'apache' => $apache] as $mode => $name) {
+        assertSameValue($mode . ' finds the stored page of ' . $path,
+            $name === null ? null : '/cache/maxcache/www.planadevic.cat/cat/' . $name . '/index-https.html',
+            cachePath(['request_path' => '/cat' . $path, 'snippet_mode' => $mode]));
+    }
+}
+assertSameValue('an encoded parent directory never leaves the host directory', [null, null, null], [
+    cachePath(['request_path' => '/%2e%2e/x', 'snippet_mode' => 'apache']),
+    cachePath(['request_path' => '/..%2f..%2fx', 'snippet_mode' => 'apache']),
+    cachePath(['request_path' => '/%2E%2E/x', 'snippet_mode' => 'mod_maxcache']),
+]);
+
 $installerScript = (string) file_get_contents(__DIR__ . '/../pkg_maxcache/script.php');
 assertSameValue(
     'package postflight invalidates Joomla plugin metadata after enabling console commands',
