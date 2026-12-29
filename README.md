@@ -37,9 +37,10 @@ Known limits:
   [Cache Pages with Forms](#pages-with-forms) is on.
 - Requests with a query string are never stored; see
   [Runtime Safeguards](#runtime-safeguards).
-- Targeted purge covers the changed article and the menu items that link to it.
-  Category, blog and module listings that show the article keep their stored copy
-  until a full purge.
+- Targeted purge covers the changed article and the menu items that link to it, in
+  every language and URL form. Category, blog and module listings that show the
+  article keep their stored copy until a full purge, and so does the old URL after an
+  alias changes.
 - After a purge, `maxcache:warm` rebuilds only the top-level menu pages, and only
   when it is run. For every other page the first visitor pays for the full Joomla
   render.

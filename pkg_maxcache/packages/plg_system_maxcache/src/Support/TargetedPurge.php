@@ -10,56 +10,75 @@ namespace Vendor\Plugin\System\Maxcache\Support;
 \defined('_JEXEC') or die;
 
 /**
- * Removes the cache directories of specific public paths under every known host.
+ * Removes the stored pages of specific paths under every known host.
  */
 final class TargetedPurge
 {
     /**
      * @param string[] $hosts
-     * @param string[] $paths Public paths; "/" removes the whole host directory.
+     * @param string[] $paths     Path endings, as in the menu ("/company/about") or an article
+     *                            alias. They match under any language prefix, category path or
+     *                            index.php/, with or without .html, and include their children.
+     * @param string[] $homePaths Full public paths whose own page is removed, without children.
      */
-    public static function purgePaths(string $root, array $hosts, array $paths): void
+    public static function purge(string $root, array $hosts, array $paths, array $homePaths = []): void
     {
         $root = rtrim($root, '/');
 
         if ($root === '' || !is_dir($root)) {
             return;
         }
+
+        // First of all: a page stored after the search below would be missed.
+        CacheOperations::renewGeneration($root);
+        $endings = [];
 
         foreach ($paths as $path) {
-            $segments = array_values(array_filter(explode('/', trim((string) $path, '/')), 'strlen'));
+            $path = self::storedPath((string) $path);
 
-            foreach ($hosts as $host) {
-                $directory = $root . '/' . CachePathBuilder::sanitizePathSegment($host);
+            if ($path !== '') {
+                array_push($endings, $path, $path . '.html');
+            }
+        }
 
-                foreach ($segments as $segment) {
-                    $directory .= '/' . CachePathBuilder::sanitizePathSegment($segment);
+        $stale = [];
+
+        foreach ($hosts as $host) {
+            $hostDirectory = $root . '/' . CachePathBuilder::sanitizePathSegment($host);
+
+            foreach (DirectoryOperations::listDirectories($hostDirectory) as $directory) {
+                $stored = substr($directory, \strlen($hostDirectory));
+
+                foreach ($endings as $ending) {
+                    if (str_ends_with($stored, $ending)) {
+                        $stale[] = $directory;
+                        break;
+                    }
                 }
+            }
 
-                if (is_dir($directory)) {
-                    DirectoryOperations::delete($directory);
+            foreach ($homePaths as $path) {
+                $directory = $hostDirectory . self::storedPath($path);
+
+                foreach (is_dir($directory) ? scandir($directory) : [] as $name) {
+                    if (is_file($directory . '/' . $name)) {
+                        $stale[] = $directory . '/' . $name;
+                    }
                 }
             }
         }
+
+        DirectoryOperations::discard($root, $stale);
     }
 
-    /**
-     * Fallback when no path could be resolved: every directory named like the alias.
-     */
-    public static function purgeAlias(string $root, string $alias): void
+    /** "/company/about" as the writer stores it, or "" for the root path. */
+    private static function storedPath(string $path): string
     {
-        $root = rtrim($root, '/');
+        $segments = array_filter(explode('/', $path), static fn (string $segment): bool => trim($segment) !== '');
 
-        if ($root === '' || !is_dir($root)) {
-            return;
-        }
-
-        $safeAlias = CachePathBuilder::sanitizePathSegment($alias);
-
-        foreach (DirectoryOperations::listDirectories($root) as $directory) {
-            if (basename($directory) === $safeAlias) {
-                DirectoryOperations::delete($directory);
-            }
-        }
+        return implode('', array_map(
+            static fn (string $segment): string => '/' . CachePathBuilder::sanitizePathSegment($segment),
+            $segments
+        ));
     }
 }

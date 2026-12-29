@@ -285,6 +285,31 @@ assertSameValue('snippet excludes Joomla frontend application session cookie', t
 assertSameValue('mod_maxcache snippet excludes the default frontend cookie', true, str_contains($snippet, $sessionCookieFromSite));
 assertSameValue('mod_maxcache snippet excludes the default backend cookie', true, str_contains($snippet, $sessionCookieFromAdministrator));
 
+// The writer only creates index-mobile-*.html when vary_mobile is on. Asking for it
+// otherwise made every phone miss the cache on mod_maxcache servers.
+$mobileOff = SnippetBuilder::build('mod_maxcache', ['vary_mobile' => 0]);
+assertSameValue('mod_maxcache serves phones the shared page without mobile variants', true,
+    str_contains($mobileOff, '{QS_SUFFIX}/index{SSL_SUFFIX}.html'));
+assertSameValue('mod_maxcache leaves device options alone without mobile variants', false,
+    str_contains($mobileOff, 'MaxCacheOptions'));
+$mobileOn = SnippetBuilder::build('mod_maxcache', ['vary_mobile' => 1]);
+assertSameValue('mod_maxcache serves phones their own page with mobile variants', true,
+    str_contains($mobileOn, '{QS_SUFFIX}/index{MOBILE_SUFFIX}{SSL_SUFFIX}.html'));
+assertSameValue('mod_maxcache counts tablets as mobile, as the writer does', true,
+    str_contains($mobileOn, 'MaxCacheOptions +TabletAsMobile'));
+
+$apacheMobileOff = SnippetBuilder::build('apache', ['vary_mobile' => 0]);
+assertSameValue('Apache rules without mobile variants do not look at the device', false,
+    str_contains($apacheMobileOff, 'HTTP_USER_AGENT'));
+assertSameValue('Apache rules without mobile variants serve one file', 1, substr_count($apacheMobileOff, 'RewriteRule'));
+$apacheMobileOn = SnippetBuilder::build('apache', ['vary_mobile' => 1, 'bypass_cookies' => 'joomla_user_state']);
+preg_match_all('/^    RewriteCond %\{HTTP_USER_AGENT\} "(!?)[^"]+" \[NC\]$.*?^    RewriteRule .*?\/(index[^ ]+) \[L\]$/ms', $apacheMobileOn, $apacheVariants);
+assertSameValue('Apache rules pick the file of the visitor device',
+    [['', '!'], ['index-mobile-https.html', 'index-https.html']], [$apacheVariants[1], $apacheVariants[2]]);
+foreach (['%{REQUEST_METHOD}', '%{REQUEST_URI} "', '%{QUERY_STRING}', '%{HTTP_COOKIE}'] as $condition) {
+    assertSameValue('every Apache variant keeps its bypass condition: ' . $condition, 2, substr_count($apacheMobileOn, 'RewriteCond ' . $condition));
+}
+
 $gzipSnippet = SnippetBuilder::build('mod_maxcache', ['write_gzip' => 1]);
 assertSameValue('gzip snippet declares HTML type for the actual writer extension', true,
     str_contains($gzipSnippet, 'AddType text/html .html_gzip'));
@@ -481,7 +506,18 @@ assertSameValue(
     ['root' => $operationsDir, 'removed' => true, 'files' => 3, 'bytes' => 9 + strlen($tokenInput)],
     CacheOperations::purge($operationsDir)
 );
-assertSameValue('cache operations remove the cache root', false, is_dir($operationsDir));
+assertSameValue('cache operations leave an empty cache root', ['exists' => true, 'files' => 0, 'bytes' => 0],
+    CacheOperations::stats($operationsDir));
+assertSameValue('cache operations leave only their own marker behind', ['.generation'],
+    array_values(array_diff(scandir($operationsDir), ['.', '..'])));
+
+assertSameValue('cache operations leave a root that Apache can enter', 0755, fileperms($operationsDir) & 0777);
+
+// A purge interrupted before finishing must not leave its leftovers for ever.
+mkdir($operationsDir . '/.purge-interrupted/0', 0700, true);
+file_put_contents($operationsDir . '/.purge-interrupted/0/index-https.html', 'x');
+CacheOperations::purge($operationsDir);
+assertSameValue('cache operations remove what an interrupted purge left', false, is_dir($operationsDir . '/.purge-interrupted'));
 
 // Artifacts written before the script option token was blanked must be purged too.
 mkdir($operationsDir . '/legacy', 0700, true);
@@ -528,6 +564,7 @@ $snippetSettings = [
     'bypass_cookies' => "z_cookie\na_cookie",
     'tracking_query_params' => "utm_source\ngclid",
     'write_gzip' => '1',
+    'vary_mobile' => '1',
 ];
 $expectedSnippetParams = [
     'cache_root' => '/home/example/public_html/maxcache',
@@ -539,6 +576,7 @@ $expectedSnippetParams = [
     'joomla_session_cookie_names' => [],
     'tracking_query_params' => "utm_source\ngclid",
     'write_gzip' => 1,
+    'vary_mobile' => 1,
 ];
 assertSameValue('snippet params map saved settings', $expectedSnippetParams, SnippetParams::fromSettings($snippetSettings));
 foreach (['apache', 'mod_maxcache'] as $mode) {
@@ -641,14 +679,21 @@ assertSameValue('warm: base URL rejects credentials', null, WarmPlanner::parseBa
 assertSameValue('warm: base URL keeps the port for the request', 'http://localhost:8080', WarmPlanner::parseBaseUrl('http://LOCALHOST:8080/')['base'] ?? null);
 assertSameValue('warm: no plan without a valid base URL', [], WarmPlanner::plan($warmItems, ['base_url' => 'ftp://x']));
 
-// Targeted purge removes a path under every known host and leaves siblings alone.
+// Targeted purge matches the end of the stored path, so one menu path covers every
+// language prefix, index.php/ and the .html suffix, on known hosts only.
 $purgeRoot = sys_get_temp_dir() . '/maxcache-targeted-' . bin2hex(random_bytes(6));
 $purgeFiles = [
+    'www.example.org/index-https.html',
     'www.example.org/news/index-https.html',
     'www.example.org/news/item/index-https.html',
-    'www.example.org/about/index-https.html',
-    'example.org/news/index-https.html',
+    'www.example.org/news.html/index-https.html',
+    'www.example.org/newsletter/index-https.html',
+    'www.example.org/old-news/index-https.html',
+    'example.org/ca/index-https.html',
+    'example.org/ca/index-https.html_gzip',
     'example.org/ca/news/index-https.html',
+    'example.org/index.php/es/news/index-https.html',
+    'example.org/ca/about/index-https.html',
     'other.example/news/index-https.html',
 ];
 
@@ -657,27 +702,33 @@ foreach ($purgeFiles as $file) {
     file_put_contents($purgeRoot . '/' . $file, 'x');
 }
 
-$remaining = static fn (): array => array_values(array_filter(
-    $purgeFiles,
-    static fn (string $file): bool => is_file($purgeRoot . '/' . $file)
-));
+$purgedBy = static function (callable $purge) use ($purgeRoot, $purgeFiles): array {
+    $before = array_filter($purgeFiles, static fn (string $file): bool => is_file($purgeRoot . '/' . $file));
+    $purge();
+    clearstatcache();
 
-TargetedPurge::purgePaths($purgeRoot . '/', ['www.example.org', 'example.org'], ['/news/', '/missing']);
-assertSameValue('targeted purge removes the path and its children on known hosts only', [
-    'www.example.org/about/index-https.html',
+    return array_values(array_filter($before, static fn (string $file): bool => !is_file($purgeRoot . '/' . $file)));
+};
+$hosts = ['www.example.org', 'example.org'];
+
+assertSameValue('targeted purge ignores unknown and empty paths', [],
+    $purgedBy(static fn () => TargetedPurge::purge($purgeRoot . '/', $hosts, ['/missing', '/', ''])));
+assertSameValue('targeted purge removes the page and its children in every URL form', [
+    'www.example.org/news/index-https.html',
+    'www.example.org/news/item/index-https.html',
+    'www.example.org/news.html/index-https.html',
     'example.org/ca/news/index-https.html',
-    'other.example/news/index-https.html',
-], $remaining());
-
-TargetedPurge::purgeAlias($purgeRoot, 'news');
-assertSameValue('alias fallback removes every directory with that name', [
-    'www.example.org/about/index-https.html',
-], $remaining());
-
-TargetedPurge::purgePaths($purgeRoot, ['www.example.org'], ['/']);
-assertSameValue('root path removes the whole host directory', [], $remaining());
-assertSameValue('targeted purge keeps the cache root itself', true, is_dir($purgeRoot));
-TargetedPurge::purgePaths($purgeRoot . '-missing', ['www.example.org'], ['/']);
+    'example.org/index.php/es/news/index-https.html',
+], $purgedBy(static fn () => TargetedPurge::purge($purgeRoot . '/', $hosts, ['/news/'])));
+assertSameValue('targeted purge of a home page keeps the pages below it', [
+    'www.example.org/index-https.html',
+    'example.org/ca/index-https.html',
+    'example.org/ca/index-https.html_gzip',
+], $purgedBy(static fn () => TargetedPurge::purge($purgeRoot, $hosts, [], ['/', '/ca', '/es'])));
+assertSameValue('targeted purge leaves no temporary directories', [],
+    glob($purgeRoot . '/.purge-*'));
+TargetedPurge::purge($purgeRoot . '-missing', $hosts, ['/news'], ['/']);
+assertSameValue('targeted purge does not create a missing cache root', false, is_dir($purgeRoot . '-missing'));
 DirectoryOperations::delete($purgeRoot);
 
 $adminPage = '<body><div class="header-items d-flex ms-auto"></div></body>';
@@ -781,6 +832,12 @@ passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/runtime.p
 
 if ($runtimeStatus !== 0) {
     exit($runtimeStatus);
+}
+
+passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/purge.php'), $purgeStatus);
+
+if ($purgeStatus !== 0) {
+    exit($purgeStatus);
 }
 
 passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/admintools.php'), $adminToolsStatus);

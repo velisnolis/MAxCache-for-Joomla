@@ -49,6 +49,22 @@ final class SnippetBuilder
         $cookieLine = $cookies !== ''
             ? '    RewriteCond %{HTTP_COOKIE} !(^|;\\s*)(' . $cookies . ')(=|;|$) [NC]'
             : '';
+        $rule = static fn (string $file, string $deviceLine = ''): string => <<<HTACCESS
+{$hostCondition}
+    RewriteCond %{REQUEST_METHOD} =GET{$deviceLine}
+{$exclusionNote}
+    RewriteCond %{REQUEST_URI} {$uriCondition} [NC]
+    RewriteCond %{REQUEST_URI} !^{$cachePathRegex}(?:/.*|$) [NC]
+    RewriteCond %{QUERY_STRING} {$queryCondition}
+{$cookieLine}
+    RewriteCond {$cacheRoot}/%{HTTP_HOST}%{REQUEST_URI}/{$file} -f
+    RewriteRule ^ {$cacheRoot}/%{HTTP_HOST}%{REQUEST_URI}/{$file} [L]
+HTACCESS;
+        $deviceLine = static fn (string $not): string => "\n    RewriteCond %{HTTP_USER_AGENT} \""
+            . $not . CachePathBuilder::MOBILE_USER_AGENTS . '" [NC]';
+        $rules = empty($params['vary_mobile'])
+            ? $rule('index-https.html')
+            : $rule('index-mobile-https.html', $deviceLine('')) . "\n\n" . $rule('index-https.html', $deviceLine('!'));
 
         return trim(<<<HTACCESS
 <IfModule mod_rewrite.c>
@@ -57,15 +73,7 @@ final class SnippetBuilder
     # MAx Cache for Joomla preview snippet
     # Keep canonical host redirects ahead of this block.
     # Adapt paths to your vhost layout before enabling.
-{$hostCondition}
-    RewriteCond %{REQUEST_METHOD} =GET
-{$exclusionNote}
-    RewriteCond %{REQUEST_URI} {$uriCondition} [NC]
-    RewriteCond %{REQUEST_URI} !^{$cachePathRegex}(?:/.*|$) [NC]
-    RewriteCond %{QUERY_STRING} {$queryCondition}
-{$cookieLine}
-    RewriteCond {$cacheRoot}/%{HTTP_HOST}%{REQUEST_URI}/index-https.html -f
-    RewriteRule ^ {$cacheRoot}/%{HTTP_HOST}%{REQUEST_URI}/index-https.html [L]
+{$rules}
 </IfModule>
 HTACCESS);
     }
@@ -77,6 +85,9 @@ HTACCESS);
         $cookies = self::buildCookieRegex($params);
         $uriExclusions = self::buildUriExclusions($params);
         $gzipSuffix = !empty($params['write_gzip']) ? '{GZIP_SUFFIX}' : '';
+        // mod_maxcache fills {MOBILE_SUFFIX} for every phone and has no fallback to the
+        // shared page. Only ask for the variant when the writer creates it.
+        $mobileSuffix = !empty($params['vary_mobile']) ? '{MOBILE_SUFFIX}' : '';
         $trackingParams = self::buildTrackingQueryParams($params);
 
         if ($cachePathRegex !== '') {
@@ -90,8 +101,13 @@ HTACCESS);
             '    MaxCache On',
             '',
             '    # MAx Cache for Joomla preview snippet',
-            '    MaxCachePath ' . $cacheRoot . '/{HTTP_HOST}{REQUEST_URI}{QS_SUFFIX}/index{MOBILE_SUFFIX}{SSL_SUFFIX}.html' . $gzipSuffix,
+            '    MaxCachePath ' . $cacheRoot . '/{HTTP_HOST}{REQUEST_URI}{QS_SUFFIX}/index' . $mobileSuffix . '{SSL_SUFFIX}.html' . $gzipSuffix,
         ];
+
+        if ($mobileSuffix !== '') {
+            // The writer stores tablets as mobile; the module's default is desktop.
+            $lines[] = '    MaxCacheOptions +TabletAsMobile';
+        }
 
         if ($uriExclusions !== '') {
             $lines[] = '    MaxCacheExcludeURI "' . $uriExclusions . '"';

@@ -11,6 +11,9 @@ namespace Vendor\Plugin\System\Maxcache\Support;
 
 final class CachePathBuilder
 {
+    /** User agents that get the -mobile variant; the server rules use the same list. */
+    public const MOBILE_USER_AGENTS = 'Mobile|Android|iPhone|iPad|Opera Mini|IEMobile';
+
     /**
      * @param string[] $languageSefs
      */

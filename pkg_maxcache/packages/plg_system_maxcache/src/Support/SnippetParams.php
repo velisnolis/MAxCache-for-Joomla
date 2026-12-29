@@ -29,6 +29,7 @@ final class SnippetParams
         'bypass_cookies',
         'tracking_query_params',
         'write_gzip',
+        'vary_mobile',
     ];
 
     public static function buildSnippet(array $settings, ?string $mode = null): string
@@ -51,6 +52,7 @@ final class SnippetParams
             ...self::joomlaCookieParams(),
             'tracking_query_params' => (string) ($settings['tracking_query_params'] ?? ''),
             'write_gzip' => (int) ($settings['write_gzip'] ?? 0),
+            'vary_mobile' => (int) ($settings['vary_mobile'] ?? 0),
         ];
     }
 

@@ -14,6 +14,7 @@ use Vendor\Plugin\System\Maxcache\Support\BuiltInExclusions;
 use Vendor\Plugin\System\Maxcache\Support\BypassCookieNames;
 use Vendor\Plugin\System\Maxcache\Support\CacheOperations;
 use Vendor\Plugin\System\Maxcache\Support\CachePathBuilder;
+use Vendor\Plugin\System\Maxcache\Support\DirectoryOperations;
 use Vendor\Plugin\System\Maxcache\Support\HtaccessManager;
 use Vendor\Plugin\System\Maxcache\Support\JoomlaCacheCleaner;
 use Vendor\Plugin\System\Maxcache\Support\ResponseSafety;
@@ -198,6 +199,7 @@ final class MaxcacheState
 
         $cache = $snapshot['cache'];
         $this->loadSystemSupport();
+        JoomlaCacheCleaner::cleanStructuredData();
         $result = CacheOperations::purge((string) $cache['root'], JPATH_ROOT);
         $cleanedCaches = count(array_filter(
             JoomlaCacheCleaner::clean(),
@@ -381,6 +383,7 @@ final class MaxcacheState
         $classes = [
             CacheOperations::class => 'CacheOperations.php',
             CachePathBuilder::class => 'CachePathBuilder.php',
+            DirectoryOperations::class => 'DirectoryOperations.php',
             JoomlaCacheCleaner::class => 'JoomlaCacheCleaner.php',
             AtomicFileWriter::class => 'AtomicFileWriter.php',
             BuiltInExclusions::class => 'BuiltInExclusions.php',
