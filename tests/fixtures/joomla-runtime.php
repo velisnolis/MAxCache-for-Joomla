@@ -83,6 +83,11 @@ namespace Joomla\Database {
     interface DatabaseInterface {}
 }
 
+namespace Joomla\CMS\Table {
+    class Extension {}
+    class Content {}
+}
+
 namespace Joomla\CMS\Event\PageCache {
     class GetKeyEvent extends \Joomla\Event\Event {}
     class IsExcludedEvent extends \Joomla\Event\Event {}
@@ -146,6 +151,8 @@ namespace Joomla\CMS {
 
         /** Rows by table name. Null keeps database services unavailable. */
         public static ?array $tables = null;
+        /** @var string[] Tables changed by a query. */
+        public static array $executed = [];
 
         public static function getContainer(): object
         {
@@ -280,6 +287,10 @@ namespace MaxcacheTests {
         public function from(string $table): static { $this->table = $table; return $this; }
         public function where(string $condition): static { return $this; }
         public function setQuery(mixed $query): static { return $this; }
+        public function update(string $table): static { $this->table = $table; return $this; }
+        public function set(string $assignment): static { return $this; }
+        public function execute(): bool { \Joomla\CMS\Factory::$executed[] = $this->table; return true; }
+        public function loadObject(): ?object { return $this->loadObjectList()[0] ?? null; }
         public function loadObjectList(): array { return array_map(static fn (array $row): object => (object) $row, $this->rows()); }
         public function loadColumn(): array { return array_map(static fn (array $row): mixed => reset($row), $this->rows()); }
         public function loadResult(): mixed { return $this->loadColumn()[0] ?? null; }

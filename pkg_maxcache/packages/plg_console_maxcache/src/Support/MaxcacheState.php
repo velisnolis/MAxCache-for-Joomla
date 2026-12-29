@@ -80,6 +80,16 @@ final class MaxcacheState
                 'code' => 'system-plugin-disabled',
                 'message' => 'System - MAxCache is installed but disabled.',
             ];
+
+            // Disabled without Joomla noticing, for example in the database.
+            if ($stats['files'] > 0) {
+                $issues[] = [
+                    'severity' => 'error',
+                    'code' => 'stored-pages-while-disabled',
+                    'message' => 'The server still answers with pages stored before disabling MAxCache. Run maxcache:purge --confirm.',
+                    'files' => $stats['files'],
+                ];
+            }
         }
 
         if (!$stats['safe']) {

@@ -2,7 +2,7 @@
 <extension version="5.0" type="package" method="upgrade">
     <name>MAxCache for Joomla</name>
     <packagename>maxcache</packagename>
-    <version>0.1.46</version>
+    <version>0.1.47</version>
     <creationDate>2026-12-29</creationDate>
     <author>Alex Miras</author>
     <authorEmail>alex@miras.pro</authorEmail>
@@ -15,7 +15,7 @@
         <file type="plugin" group="system" id="maxcache">plg_system_maxcache.zip</file>
         <file type="plugin" group="console" id="maxcache">plg_console_maxcache.zip</file>
         <file type="plugin" group="ajax" id="maxcachefragment">plg_ajax_maxcachefragment.zip</file>
-        <file type="module" client="site" id="maxcache_fragment">mod_maxcache_fragment.zip</file>
+        <file type="module" client="site" id="mod_maxcache_fragment">mod_maxcache_fragment.zip</file>
     </files>
 
     <updateservers>

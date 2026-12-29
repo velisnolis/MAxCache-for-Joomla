@@ -96,7 +96,7 @@ $languages = [['sef' => 'ca'], ['sef' => 'es']];
 $article = ['id' => 42, 'catid' => 3, 'alias' => 'hola-mon', 'language' => '*'];
 
 // Single language, SEF paths with and without ids, and the .html suffix.
-Factory::$tables = ['#__languages' => [['sef' => 'ca']], '#__menu' => []];
+Factory::$tables = ['#__languages' => [['sef' => 'ca']], '#__menu' => [], '#__extensions' => [['enabled' => 1]]];
 check('saving an article purges it wherever its category is published', ['/', '/noticies', '/noticies/hola-mon-2'],
     survivors(['/', '/noticies', '/noticies/hola-mon', '/noticies/42-hola-mon', '/noticies/hola-mon.html',
         '/index.php/noticies/hola-mon', '/noticies/hola-mon-2'], 'com_content.article', $article));

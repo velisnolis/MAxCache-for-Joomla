@@ -179,11 +179,23 @@ namespace {
     verify('reapply replaces one block', 1, substr_count(AdminToolsFixture::$config['custfoot'], HtaccessManager::BEGIN_MARKER));
     verify('reapply does not duplicate exception', ['images', 'maxcache'], AdminToolsFixture::$config['exceptiondirs']);
 
-    AdminToolsFixture::$config['custfoot'] = "# custom before\n" . AdminToolsFixture::$config['custfoot'] . "# custom after\n";
-    AdminToolsManager::removeManagedBlock($root);
-    verify('remove preserves custom footer', true, str_contains(AdminToolsFixture::$config['custfoot'], '# custom before') && str_contains(AdminToolsFixture::$config['custfoot'], '# custom after'));
-    verify('remove rebuilds without managed block', null, HtaccessManager::getManagedBlock(file_get_contents(JPATH_ROOT . '/.htaccess')));
-    verify('remove preserves other exceptions', ['images'], AdminToolsFixture::$config['exceptiondirs']);
+    AdminToolsFixture::$config['custfoot'] = "# custom before\n\n" . AdminToolsFixture::$config['custfoot'] . "# custom after\n";
+    $byHand = file_get_contents(JPATH_ROOT . '/.htaccess') . "# added by hand\n";
+    file_put_contents(JPATH_ROOT . '/.htaccess', $byHand);
+    AdminToolsFixture::$commands = [];
+    AdminToolsManager::forgetSnippet($root);
+    verify('forget preserves custom footer', "# custom before\n# custom after\n", AdminToolsFixture::$config['custfoot']);
+    verify('forget preserves other exceptions', ['images'], AdminToolsFixture::$config['exceptiondirs']);
+    verify('forget never rebuilds .htaccess', [['set', 'set'], $byHand], [array_column(AdminToolsFixture::$commands, 0), file_get_contents(JPATH_ROOT . '/.htaccess')]);
+    AdminToolsFixture::$commands = [];
+    AdminToolsManager::forgetSnippet($root);
+    verify('forget without a block changes nothing', [], AdminToolsFixture::$commands);
+    AdminToolsFixture::$config['custfoot'] = HtaccessManager::buildManagedBlock($snippet) . "\n";
+    AdminToolsManager::forgetSnippet($root);
+    verify('a footer with nothing else is saved with a value Admin Tools accepts', "\n", AdminToolsFixture::$config['custfoot']);
+    AdminToolsFixture::$failRead = true;
+    verify('forget reports settings it cannot read', true, str_contains(failure(static fn () => AdminToolsManager::forgetSnippet($root)), 'Could not read'));
+    AdminToolsFixture::$failRead = false;
 
     AdminToolsFixture::$commands = [];
     AdminToolsFixture::$failSet = true;

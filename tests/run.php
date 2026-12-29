@@ -488,9 +488,9 @@ assertSameValue(
 
 $packageManifest = (string) file_get_contents(__DIR__ . '/../pkg_maxcache/pkg_maxcache.xml');
 assertSameValue(
-    'package manifest includes the dynamic fragment module',
+    'package manifest names the dynamic fragment module as Joomla does, or uninstalling leaves it behind',
     true,
-    str_contains($packageManifest, 'id="maxcache_fragment">mod_maxcache_fragment.zip')
+    str_contains($packageManifest, 'id="mod_maxcache_fragment">mod_maxcache_fragment.zip')
 );
 assertSameValue(
     'package manifest includes the fragment AJAX plugin',
@@ -527,6 +527,8 @@ file_put_contents($operationsDir . '/nested/token.html', $tokenInput);
 
 assertSameValue('cache operations reject the filesystem root', false, CacheOperations::isSafeRoot('/'));
 assertSameValue('cache operations reject the site root itself', false, CacheOperations::isSafeRoot($operationsDir, $operationsDir));
+assertSameValue('cache operations reject a folder that contains the site', false, CacheOperations::isSafeRoot(dirname($operationsDir), $operationsDir));
+assertSameValue('cache operations accept a folder next to the site', true, CacheOperations::isSafeRoot($operationsDir . '-cache', $operationsDir));
 assertSameValue('cache operations accept a dedicated cache directory', true, CacheOperations::isSafeRoot($operationsDir));
 assertSameValue(
     'cache operations report file and byte totals',
@@ -875,6 +877,12 @@ passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/purge.php
 
 if ($purgeStatus !== 0) {
     exit($purgeStatus);
+}
+
+passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/removal.php'), $removalStatus);
+
+if ($removalStatus !== 0) {
+    exit($removalStatus);
 }
 
 passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/admintools.php'), $adminToolsStatus);

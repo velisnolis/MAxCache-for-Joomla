@@ -3,6 +3,27 @@
 Release notes for MAxCache for Joomla, newest first. Each version is published as a
 GitHub release with the installable ZIP.
 
+## 0.1.47
+
+- **Disabling the plugin no longer leaves the site frozen.** The server went on
+  answering with the stored pages, and nothing renewed them. They are now deleted when
+  the plugin is disabled from the list of plugins, its form, the extension manager or
+  the console. The server block stays, so enabling the plugin again is enough.
+- With Joomla's cache on, Joomla can keep running the plugin for a while after it is
+  disabled. No page is stored during that time.
+- **Uninstalling leaves nothing behind.** The stored pages and their folder are deleted,
+  and so is the MAx Cache Fragment module, which stayed installed.
+- With Admin Tools, uninstalling takes the block out of its settings and out of
+  `.htaccess` without rebuilding the file. The rebuild lost the rules added to the file
+  by hand.
+- If something cannot be removed, the uninstall says what to delete by hand.
+- A cache root that contains the site is now refused, as the site root already was.
+- `maxcache:diagnose` reports the pages that are still being served when the plugin was
+  disabled without Joomla, for example in the database.
+
+No snippet reapply or purge is needed when updating from 0.1.45 or 0.1.46. If the plugin
+is disabled, the update deletes the pages that were still being served.
+
 ## 0.1.46
 
 - **Pages with accents or other encoded characters in their address are served

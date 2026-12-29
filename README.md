@@ -93,6 +93,7 @@ tests/route-report.sh
 ```
 
 `tests/run.php` includes the runtime event regressions in `tests/runtime.php`.
+`tests/purge.php` covers purges and `tests/removal.php` disabling and uninstalling.
 They use Joomla API doubles and an isolated temporary filesystem, not a live
 Joomla installation. They verify denied/authorized admin actions, transmitted
 safety headers, plain/gzip artifacts, and query requests preserving canonical HTML.
@@ -346,6 +347,24 @@ the applied hash, so the status field can report `applied`, `outdated` or
 `not_applied`. When Akeeba Admin Tools manages `.htaccess`, the block goes into its
 custom footer rules and Admin Tools rebuilds the file; without it, the plugin writes
 its own managed block and warns if Admin Tools markers are present.
+
+## Disabling and Uninstalling
+
+The server answers with the stored pages without asking Joomla, so they must go when the
+plugin does.
+
+- **Disabling** the system plugin from Joomla deletes the stored pages. The server block
+  stays in `.htaccess`: without stored pages every visit reaches Joomla, and enabling the
+  plugin again needs no other step.
+- **Uninstalling** the package also removes the server block, the cache folder and the
+  MAx Cache Fragment module with the modules created from it. With
+  Admin Tools, the block and the folder exception are taken out of its settings and the
+  block out of `.htaccess`, without rebuilding the file. The backups of `.htaccess` stay in
+  `administrator/cache/maxcache-backups`.
+- **Disabling it without Joomla**, for example in the database or with a tool that writes
+  there, runs no plugin code and the stored pages stay. Run
+  `php cli/joomla.php maxcache:purge --confirm` afterwards; `maxcache:diagnose` reports
+  `stored-pages-while-disabled` until then.
 
 ## Cookie Guidance
 
