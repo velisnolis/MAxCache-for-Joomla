@@ -61,7 +61,8 @@ Release notes are in [CHANGELOG.md](CHANGELOG.md).
 - `updates/pkg_maxcache.xml`: Joomla update feed
 - `docker/build-package.sh`: package build script
 - `scripts/maxcache-route-report.sh`: route diagnostics
-- `tests/`: local tests; `tests/integration/` needs an isolated Joomla 6
+- `tests/`: local tests; `tests/live/` checks a package on a real test site and
+  `tests/integration/` needs an isolated Joomla 6
 - `docs/architecture.md`: architecture notes
 - `CHANGELOG.md`: release notes
 
@@ -104,6 +105,10 @@ GitHub Actions runs the same checks on every pull request and push to `main`, on
 PHP 8.1 to 8.5, together with a syntax check and a package build
 (`.github/workflows/ci.yml`). The Joomla 6 integration run in `tests/integration/`
 is not part of CI: it needs an isolated Joomla installation.
+
+Before publishing a release, run `tests/live/run.sh`: it installs the built package on a
+test site served by `mod_maxcache`, checks what visitors and editors get, and restores the
+site. It needs a hosting account for tests; see `tests/live/README.md`.
 
 ## Runtime Safeguards
 
@@ -347,6 +352,15 @@ the applied hash, so the status field can report `applied`, `outdated` or
 `not_applied`. When Akeeba Admin Tools manages `.htaccess`, the block goes into its
 custom footer rules and Admin Tools rebuilds the file; without it, the plugin writes
 its own managed block and warns if Admin Tools markers are present.
+
+The place of the `mod_maxcache` block does not matter. Apache applies the rules of its own
+snippet in order, so the plugin writes that block between the redirects of the site and
+Joomla's rule for clean URLs. If something leaves it below that rule, the status is
+`outdated` and applying the snippet moves it. Admin Tools only offers a place below: with
+clean URLs, the plugin refuses to apply the Apache snippet there.
+
+The Apache snippet answers HTTPS requests only, also behind a proxy that sends
+`X-Forwarded-Proto: https`. The others reach Joomla, which redirects them if it is set to.
 
 ## Disabling and Uninstalling
 

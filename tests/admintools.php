@@ -97,6 +97,7 @@ namespace {
         public static bool $failMake = false;
         public static bool $skipWrite = false;
         public static bool $html = true;
+        public static bool $cleanUrls = true;
         public static function prepareForm(object $input, object $factory): void {
             if (!self::$html) {
                 throw new \Error('Call to undefined method ConsoleApplication::getDocument()');
@@ -124,6 +125,7 @@ namespace {
     }
     class AdminToolsApplication {
         public function isClient(string $client): bool { return $client === (AdminToolsFixture::$html ? 'administrator' : 'cli'); }
+        public function get(string $key): mixed { return $key === 'sef_rewrite' ? AdminToolsFixture::$cleanUrls : null; }
         public function bootComponent(string $component): object {
             if ($component !== 'com_admintools') { throw new \RuntimeException('Wrong component'); }
             return new class {
@@ -214,6 +216,18 @@ namespace {
     verify('malformed exceptions fail closed', true, str_contains(failure(static fn () => AdminToolsManager::applySnippet($snippet, $root)), 'directory exceptions'));
     verify('no write after malformed exceptions', [], AdminToolsFixture::$commands);
     AdminToolsFixture::$config['exceptiondirs'] = ['images'];
+
+    // Admin Tools writes the footer below the rules of Joomla for clean URLs.
+    $apache = "RewriteRule ^ /page.html [L]";
+    AdminToolsFixture::$config['custfoot'] = HtaccessManager::buildManagedBlock($apache);
+    verify('Apache rules in the footer are not reported as applied', 'outdated', AdminToolsManager::getStatus($apache)['state']);
+    verify('Apache rules are refused', true, str_contains(failure(static fn () => AdminToolsManager::applySnippet($apache, $root)), 'below the rules of Joomla'));
+    verify('refusing them changes nothing', [], AdminToolsFixture::$commands);
+    AdminToolsFixture::$cleanUrls = false;
+    verify('without clean URLs they work in the footer', 'applied', AdminToolsManager::getStatus($apache)['state']);
+    AdminToolsManager::applySnippet($apache, $root);
+    verify('and are applied', ['set', 'set', 'make'], array_column(AdminToolsFixture::$commands, 0));
+    AdminToolsFixture::$commands = [];
 
     $backupDir = JPATH_ADMINISTRATOR . '/cache/maxcache-backups';
     DirectoryOperations::delete($backupDir);

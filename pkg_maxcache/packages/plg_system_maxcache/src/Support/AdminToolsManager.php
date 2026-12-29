@@ -70,12 +70,21 @@ final class AdminToolsManager
 
         return [
             'available' => true,
-            'state' => $appliedHash === $expectedHash ? 'applied' : 'outdated',
+            'state' => $appliedHash === $expectedHash && !self::isUseless($snippet) ? 'applied' : 'outdated',
             'expected_hash' => $expectedHash,
             'applied_hash' => $appliedHash,
             'target' => 'admintools',
             'htaccess_state' => $htaccessStatus['state'],
         ];
+    }
+
+    /**
+     * Admin Tools writes the footer below the rules of Joomla for clean URLs, where those of Apache
+     * have no effect. Its only other place for custom rules is above the redirects.
+     */
+    private static function isUseless(string $snippet): bool
+    {
+        return HtaccessManager::dependsOnPlace($snippet) && (bool) Factory::getApplication()->get('sef_rewrite');
     }
 
     public static function applySnippet(string $snippet, string $cacheRoot): array
@@ -92,6 +101,11 @@ final class AdminToolsManager
 
         if (!Factory::getApplication()->isClient('administrator')) {
             throw new \RuntimeException('Apply Admin Tools server rules from the Joomla administrator.');
+        }
+
+        if (self::isUseless($snippet)) {
+            throw new \RuntimeException('Nothing was changed: Admin Tools writes custom rules below the rules of Joomla for clean URLs,'
+                . ' and Apache would never use this snippet there. Choose the mod_maxcache snippet if your server has that module.');
         }
 
         $managedBlock = HtaccessManager::buildManagedBlock($snippet);

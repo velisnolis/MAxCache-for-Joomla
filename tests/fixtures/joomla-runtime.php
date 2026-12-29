@@ -345,7 +345,8 @@ namespace MaxcacheTests {
         private bool $sent = false;
         private bool $cacheable = false;
 
-        public function __construct(public string $client, public Input $input, public Identity $identity) {}
+        public function __construct(public string $client, public Input $input, public Identity $identity, private array $configuration = []) {}
+        public function get(string $key): mixed { return $this->configuration[$key] ?? null; }
         public function isClient(string $client): bool { return $this->client === $client; }
         public function getInput(): Input { return $this->input; }
         public function getIdentity(): Identity { return $this->identity; }

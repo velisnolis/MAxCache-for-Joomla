@@ -51,6 +51,8 @@ final class SnippetBuilder
             : '';
         $rule = static fn (string $file, string $deviceLine = ''): string => <<<HTACCESS
 {$hostCondition}
+    RewriteCond %{HTTPS} =on [OR]
+    RewriteCond %{HTTP:X-Forwarded-Proto} =https [NC]
     RewriteCond %{REQUEST_METHOD} =GET{$deviceLine}
 {$exclusionNote}
     RewriteCond %{REQUEST_URI} {$uriCondition} [NC]
@@ -71,7 +73,7 @@ HTACCESS;
     RewriteEngine On
 
     # MAx Cache for Joomla preview snippet
-    # Keep canonical host redirects ahead of this block.
+    # Keep this block above the rules of Joomla for clean URLs, and below your redirects.
     # Adapt paths to your vhost layout before enabling.
 {$rules}
 </IfModule>

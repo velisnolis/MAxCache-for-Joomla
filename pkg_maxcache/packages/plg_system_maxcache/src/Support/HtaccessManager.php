@@ -8,6 +8,7 @@
 namespace Vendor\Plugin\System\Maxcache\Support;
 
 use Joomla\CMS\Date\Date;
+use Joomla\CMS\Factory;
 
 \defined('_JEXEC') or die;
 
@@ -15,6 +16,10 @@ final class HtaccessManager
 {
     public const BEGIN_MARKER = '# BEGIN MAx Cache for Joomla';
     public const END_MARKER = '# END MAx Cache for Joomla';
+
+    /** The rule of Joomla for clean URLs, not those that forbid or redirect. */
+    private const CLEAN_URLS_RULE = '~^RewriteRule\s+\S+\s+"?/?index\.php(?=["\s]|$)'
+        . '(?!.*\[[^]]*\b(?:F|G|R|forbidden|gone|redirect)\b)~i';
 
     public static function getHtaccessPath(): string
     {
@@ -85,7 +90,101 @@ final class HtaccessManager
 
     public static function getStatus(string $snippet): array
     {
-        return self::getStatusFromContents($snippet, self::readCurrentContents());
+        $contents = self::readCurrentContents();
+        $status = self::getStatusFromContents($snippet, $contents);
+
+        // Without clean URLs that rule changes no address, and the place does not matter.
+        if ($status['state'] === 'applied' && self::isBelowCleanUrls($contents) && Factory::getApplication()->get('sef_rewrite')) {
+            $status['state'] = 'outdated';
+        }
+
+        return $status;
+    }
+
+    /** The rules for Apache depend on their place in the file; those of mod_maxcache do not. */
+    public static function dependsOnPlace(string $snippet): bool
+    {
+        return str_contains($snippet, 'RewriteRule');
+    }
+
+    /** There, the rules for Apache never see the address that the visitor asked for. */
+    private static function isBelowCleanUrls(string $contents): bool
+    {
+        $rule = self::findCleanUrlsRule($contents);
+
+        return $rule !== null
+            && strpos($contents, self::BEGIN_MARKER) > $rule
+            && self::dependsOnPlace((string) self::getManagedBlock($contents));
+    }
+
+    /**
+     * Where the rule of Joomla for clean URLs starts, with its conditions and the comments right
+     * above them. The last one: the redirects of the site may be between it and the others.
+     */
+    private static function findCleanUrlsRule(string $contents): ?int
+    {
+        $rule = $start = null;
+        $conditions = $continues = false;
+        $offset = 0;
+
+        foreach (explode("\n", $contents) as $line) {
+            $text = trim($line);
+
+            if ($continues) {
+                // Part of the line before.
+            } elseif (preg_match('/^RewriteCond\b/i', $text)) {
+                $start ??= $offset;
+                $conditions = true;
+            } elseif ($text === '' || $text[0] === '#') {
+                if (!$conditions) {
+                    // The closing comment of another block stays with it.
+                    $start = $text === '' || preg_match('/\bEND\b/i', $text) ? null : $start ?? $offset;
+                }
+            } else {
+                $rule = preg_match(self::CLEAN_URLS_RULE, $text) ? $start ?? $offset : $rule;
+                $start = null;
+                $conditions = false;
+            }
+
+            $continues = str_ends_with(rtrim($line, "\r"), '\\');
+            $offset += \strlen($line) + 1;
+        }
+
+        return $rule;
+    }
+
+    private static function insertManagedBlock(string $contents, string $block): string
+    {
+        $existing = self::getManagedBlock($contents);
+
+        if ($existing !== null) {
+            $updated = str_replace($existing, $block, $contents);
+
+            if (!self::isBelowCleanUrls($updated)) {
+                return $updated;
+            }
+
+            $contents = (string) self::removeManagedBlockFromContents($contents);
+        }
+
+        if ($contents === '') {
+            return $block . "\n";
+        }
+
+        $rule = self::dependsOnPlace($block) ? self::findCleanUrlsRule($contents) : null;
+
+        if ($rule === null) {
+            return rtrim($contents) . "\n\n" . $block . "\n";
+        }
+
+        if ($rule === 0) {
+            return $block . "\n\n" . $contents;
+        }
+
+        // removeManagedBlockFromContents() takes out exactly this.
+        $newLine = $contents[$rule - 2] === "\r" ? "\r\n" : "\n";
+
+        return substr($contents, 0, $rule) . $newLine . $block . $newLine . substr($contents, $rule);
     }
 
     public static function getStatusFromContents(string $snippet, string $contents): array
@@ -144,17 +243,7 @@ final class HtaccessManager
             }
         }
 
-        $existingBlock = self::getManagedBlock($current);
-
-        if ($existingBlock !== null) {
-            $updated = str_replace($existingBlock, $managedBlock, $current);
-        } elseif ($current === '') {
-            $updated = $managedBlock . "\n";
-        } else {
-            $updated = rtrim($current) . "\n\n" . $managedBlock . "\n";
-        }
-
-        if (!AtomicFileWriter::write($path, $updated)) {
+        if (!AtomicFileWriter::write($path, self::insertManagedBlock($current, $managedBlock))) {
             throw new \RuntimeException('Could not write the managed MAx Cache block to ' . $path . '. Check file ownership and permissions.');
         }
 

@@ -341,6 +341,12 @@ assertSameValue('Apache snippet quotes exclusion patterns containing spaces', tr
 assertSameValue('Apache snippet preserves double quotes inside single-quoted patterns', true, str_contains($apacheSnippet, '(?:" and space)?'));
 assertSameValue('Apache snippet preserves regex backslashes through config parsing', true, str_contains($apacheSnippet, '/index\\.php/lab-regex'));
 assertSameValue('Apache snippet omits invalid configured URI exclusions', false, str_contains($apacheSnippet, '[broken'));
+foreach (['one file' => [], 'mobile file' => ['vary_mobile' => 1]] as $case => $params) {
+    $rules = SnippetBuilder::buildApacheSnippet($params);
+    assertSameValue('Apache serves the HTTPS page only over HTTPS, ' . $case, substr_count($rules, '    RewriteRule '),
+        substr_count($rules, "    RewriteCond %{HTTPS} =on [OR]\n    RewriteCond %{HTTP:X-Forwarded-Proto} =https [NC]\n"));
+}
+
 $unsafeQuotedSnippet = SnippetBuilder::buildApacheSnippet(['exclude' => "/lab[\"']"]);
 assertSameValue('Apache disables static serving when neither quote delimiter is safe', true,
     str_contains($unsafeQuotedSnippet, 'RewriteCond %{REQUEST_URI} "!(?:^)" [NC]'));
