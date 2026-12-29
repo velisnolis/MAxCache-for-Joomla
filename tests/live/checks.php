@@ -196,6 +196,8 @@ $groups['changes'] = static function (): void {
         check("$change: $other is renewed", !$page->isStatic(), $page->served() . ' ' . $answer);
         check("$change: visitors see it", $text === '' || str_contains($page->body, $text) === $shown, $page->served() . ' ' . $answer);
     };
+    $yoothemePlugin = " WHERE type = 'plugin' AND folder = 'system' AND element = 'yootheme'";
+    $yoothemeState = (int) value('SELECT enabled FROM #__extensions' . $yoothemePlugin);
     $keeps = static function (string $change, callable $do) use ($other): void {
         visit($other);
         $do();
@@ -251,18 +253,37 @@ $groups['changes'] = static function (): void {
         $keeps('emptying the cache of Joomla', static fn () => mustConsole('cache:clean'));
 
         // Nothing happens in Joomla at the date: the first request that reaches it renews the pages.
-        sql("UPDATE #__content SET title = 'MXLAB scheduled', publish_up = UTC_TIMESTAMP() + INTERVAL 6 SECOND WHERE id = {$ids['page']}");
-        $date = microtime(true) + 6;
-        purge();
-        visit($other);
-        $page = checkStatic('before the date', $other);
-        check('before the date: the article is not listed', !str_contains($page->body, 'MXLAB scheduled'));
-        visit('/this-page-does-not-exist');
-        checkStatic('before the date, after another visit', $other);
-        usleep((int) max(0, ($date - microtime(true) + 1) * 1e6));
-        visit('/this-page-does-not-exist');
-        check('after the date: the article is listed', str_contains(visit($other)->body, 'MXLAB scheduled'));
-        checkStatic('after the date', $other);
+        foreach (['publish_up' => false, 'publish_down' => true] as $column => $listed) {
+            sql("UPDATE #__content SET title = 'MXLAB scheduled', publish_up = '2026-01-01 00:00:00', $column = UTC_TIMESTAMP() + INTERVAL 6 SECOND WHERE id = {$ids['page']}");
+            $date = microtime(true) + 6;
+            purge();
+            visit($other);
+            $page = checkStatic("before $column", $other);
+            check("before $column: the article is " . ($listed ? '' : 'not ') . 'listed', str_contains($page->body, 'MXLAB scheduled') === $listed);
+            visit('/this-page-does-not-exist');
+            checkStatic("before $column, after another visit", $other);
+            usleep((int) max(0, ($date - microtime(true) + 1) * 1e6));
+            visit('/this-page-does-not-exist');
+            check("after $column: the article is " . ($listed ? 'not ' : '') . 'listed', str_contains(visit($other)->body, 'MXLAB scheduled') !== $listed);
+            checkStatic("after $column", $other);
+        }
+
+        // The routes of YOOtheme, sent by a stranger. Without YOOtheme, Joomla answers 200 to some of them.
+        foreach (['with YOOtheme' => $yoothemeState, 'without YOOtheme' => 0] as $case => $enabled) {
+            sql('UPDATE #__extensions SET enabled = ' . (int) $enabled . $yoothemePlugin);
+            foreach (['/index.php', '/administrator/index.php'] as $client) {
+                foreach (['', '&format=json'] as $format) {
+                    foreach (['*/*', 'text/html'] as $accept) {
+                        $keeps("a stranger $case, $client$format, $accept", static function () use ($client, $format, $accept): void {
+                            $stranger = new Browser();
+                            $stranger->headers = ['Accept: ' . $accept];
+                            $stranger->post($client . '?option=com_ajax&p=customizer' . $format, ['config[version]' => '1']);
+                        });
+                    }
+                }
+            }
+        }
+        sql('UPDATE #__extensions SET enabled = ' . $yoothemeState . $yoothemePlugin);
 
         if (!value("SELECT COUNT(*) FROM #__extensions WHERE type = 'template' AND element = 'yootheme'")) {
             echo "  Without YOOtheme Pro: it is not installed.\n";
@@ -289,12 +310,12 @@ $groups['changes'] = static function (): void {
         $renews('YOOtheme, a template', static fn () => $yootheme('builder/template', ['tpl[id]' => 'mxlab', 'tpl[name]' => 'mxlab', 'tpl[type]' => 'com_content.article'] + $flat(['tpl[layout]' => $layout])), 'MXTEMPLATE');
         $renews('YOOtheme, its cache', static fn () => $yootheme('cache/clear'));
         admin()->headers = [];
-        $keeps('YOOtheme, a stranger', static fn () => check('YOOtheme refuses a stranger', ($page = (new Browser())->post('/index.php?option=com_ajax&p=customizer', ['config[version]' => '1']))->code >= 400, (string) $page->code));
     } finally {
         admin()->headers = [];
+        sql('UPDATE #__extensions SET enabled = ' . $yoothemeState . $yoothemePlugin);
         sql("UPDATE #__modules SET published = 0 WHERE id IN ($modules) OR title LIKE 'MXMODULE%'");
         sql("UPDATE #__content SET title = 'MXLAB mx-article v0', alias = 'mx-article', featured = 0 WHERE id = {$ids['article']}");
-        sql("UPDATE #__content SET title = 'MXLAB mx-page v0', publish_up = '2026-01-01 00:00:00' WHERE id = {$ids['page']}");
+        sql("UPDATE #__content SET title = 'MXLAB mx-page v0', publish_up = '2026-01-01 00:00:00', publish_down = NULL WHERE id = {$ids['page']}");
         sql("UPDATE #__menu SET title = 'MXLAB mx-page' WHERE id = {$ids['menu-page']}");
     }
 };

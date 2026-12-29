@@ -15,8 +15,9 @@ use Joomla\Database\DatabaseInterface;
 /**
  * Knows when the next start or end date of the site's content comes.
  *
- * The date is kept in the cache root and every purge deletes it. Saving content purges, so the
- * date is looked up again after any change to it.
+ * The date is kept in the cache root with the generation of the cache. Saving content purges and
+ * renews the generation, so the date is looked up again after any change to it, even if a visit
+ * read the old one just before and writes it later.
  */
 final class ScheduledChanges
 {
@@ -29,18 +30,23 @@ final class ScheduledChanges
         '#__modules' => ['published', 'publish_up', 'publish_down'],
         '#__menu' => ['published', 'publish_up', 'publish_down'],
         '#__banners' => ['state', 'publish_up', 'publish_down'],
+        '#__contact_details' => ['published', 'publish_up', 'publish_down'],
+        '#__newsfeeds' => ['published', 'publish_up', 'publish_down'],
+        '#__tags' => ['published', 'publish_up', 'publish_down'],
     ];
 
     public static function isDue(string $root): bool
     {
-        $next = @file_get_contents($root . self::FILE);
+        $generation = CacheOperations::generation($root);
+        [$writtenIn, $next] = explode(' ', (string) @file_get_contents($root . self::FILE), 2) + ['', null];
 
-        if ($next !== false) {
-            return $next !== '' && time() >= (int) $next;
+        if ($next !== null && $writtenIn === $generation) {
+            // Joomla still shows what ends in this very second.
+            return $next !== '' && time() > (int) $next;
         }
 
         if (is_dir($root) && is_writable($root) && CacheOperations::isSafeRoot($root, JPATH_ROOT)) {
-            AtomicFileWriter::write($root . self::FILE, (string) self::next(), 0600);
+            AtomicFileWriter::write($root . self::FILE, $generation . ' ' . self::next(), 0600);
         }
 
         return false;
@@ -58,7 +64,7 @@ final class ScheduledChanges
                 $query = $db->getQuery(true)
                     ->select('MIN(' . $db->quoteName($column) . ')')
                     ->from($db->quoteName($table))
-                    ->where($db->quoteName($column) . ' > ' . $now);
+                    ->where($db->quoteName($column) . ' >= ' . $now);
 
                 if ($state !== null) {
                     $query->where($db->quoteName($state) . ' = 1');

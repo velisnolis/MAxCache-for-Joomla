@@ -12,8 +12,9 @@ GitHub release with the installable ZIP.
 - It also covers what YOOtheme Pro saves without telling Joomla: modules, the customizer and
   templates. Clearing the cache of YOOtheme deletes images that stored pages use, so it
   empties the static cache too.
-- **Start and end dates work.** An article, a featured article, a module, a menu item or a
-  banner with a date appears or disappears with the first request that reaches Joomla after it.
+- **Start and end dates work.** Articles, featured articles, modules, menu items, banners,
+  contacts, news feeds and tags appear or disappear with the first request that reaches Joomla
+  after the date.
 - Looking for updates, backups and changes in users do not empty the cache.
 - The option **Purge Strategy** is now **When to purge**: after every change, or choose when.
   The saved settings stay as they are.

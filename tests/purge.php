@@ -57,10 +57,10 @@ function check(string $label, mixed $expected, mixed $actual): void
     }
 }
 
-function plugin(string $client, string $request = '/', array $params = [], array $input = []): array
+function plugin(string $client, string $request = '/', array $params = [], array $input = [], ?Identity $user = null): array
 {
     Uri::$request = $request;
-    $app = new Application($client, new Input($input, $request), new Identity());
+    $app = new Application($client, new Input($input, $request), $user ?? new Identity());
     Factory::$application = $app;
     $plugin = new Maxcache(['params' => $params + ['cache_root' => CACHE_ROOT, 'site_hosts' => 'example.test', 'debug_headers' => 1]]);
     $plugin->setApplication($app);
@@ -90,11 +90,11 @@ function dispatch(Maxcache $plugin, Event $event): void
 }
 
 /** Whether the stored pages are gone after an event. */
-function purges(Event $event, string $client = 'administrator', array $params = [], array $input = [], int $status = 200): bool
+function purges(Event $event, string $client = 'administrator', array $params = [], array $input = [], int $status = 200, ?Identity $user = null): bool
 {
     CacheOperations::purge(CACHE_ROOT);
     $files = [store('/'), store('/ca/noticies/hola-mon')];
-    [$plugin, $app] = plugin($client, '/administrator/index.php', $params, $input);
+    [$plugin, $app] = plugin($client, '/administrator/index.php', $params, $input, $user);
     $app->statusCode = $status;
     dispatch($plugin, $event);
     clearstatcache();
@@ -144,8 +144,9 @@ foreach (['_system' => 'looking for updates', 'com_akeebabackup' => 'a backup', 
 check('a visitor who rates an article purges nothing', false, purges(cleaned('com_content'), 'site'));
 
 // YOOtheme writes in the database without the models of Joomla.
-$yootheme = static fn (string $route, string $method = 'POST', int $status = 200, string $option = 'com_ajax'): bool
-    => purges(new Event('onAfterRespond'), 'administrator', [], ['option' => $option, 'p' => $route, 'method' => $method], $status);
+$designer = new Identity(false, ['core.edit:com_templates']);
+$yootheme = static fn (string $route, string $method = 'POST', int $status = 200, string $option = 'com_ajax', ?Identity $user = null, string $client = 'administrator'): bool
+    => purges(new Event('onAfterRespond'), $client, [], ['option' => $option, 'p' => $route, 'method' => $method], $status, $user ?? $designer);
 foreach (['customizer', 'module', 'builder/template', 'builder/template/reorder', 'theme/style', 'cache/clear'] as $route) {
     check('YOOtheme: ' . $route . ' purges', true, $yootheme($route));
 }
@@ -154,6 +155,14 @@ check('YOOtheme: opening the customizer purges nothing', false, $yootheme('custo
 check('YOOtheme: a refused save purges nothing', false, $yootheme('customizer', 'POST', 403));
 check('YOOtheme: the preview of the builder purges nothing', false, $yootheme('builder/encode'));
 check('YOOtheme: another component purges nothing', false, $yootheme('customizer', 'POST', 200, 'com_content'));
+// Strangers get a redirect or the login form, which are not errors, and any answer without YOOtheme.
+foreach (['a stranger' => new Identity(), 'a user who cannot edit templates' => new Identity(false, ['core.login.admin'])] as $who => $user) {
+    foreach (['site', 'administrator'] as $client) {
+        foreach ([200, 303] as $status) {
+            check("YOOtheme: $who purges nothing in the $client, $status", false, $yootheme('customizer', 'POST', $status, 'com_ajax', $user, $client));
+        }
+    }
+}
 
 // The strategy decides whether changes purge.
 $module = saved('com_modules.module', 'onExtensionAfterSave');
@@ -183,19 +192,43 @@ $visit = static function (array $params = []): bool {
 $next = CACHE_ROOT . '/.next-change';
 $tables = Factory::$tables;
 CacheOperations::purge(CACHE_ROOT);
-check('without dates no visit purges', [false, false, ''], [$visit(), $visit(), file_get_contents($next)]);
+$note = static fn (string $date): string => CacheOperations::generation(CACHE_ROOT) . ' ' . $date;
+check('without dates no visit purges', [false, false, $note('')], [$visit(), $visit(), file_get_contents($next)]);
 CacheOperations::purge(CACHE_ROOT);
 check('a purge forgets the next date', false, is_file($next));
 Factory::$tables['#__content'] = [['publish_up' => '2099-01-01 10:00:00']];
 Factory::$tables['#__modules'] = [['publish_down' => '2098-01-01 10:00:00']];
 check('a visit before the date does not purge', [false, false], [$visit(), $visit()]);
-check('the nearest date counts, in UTC', (string) gmmktime(10, 0, 0, 1, 1, 2098), file_get_contents($next));
+check('the nearest date counts, in UTC', $note((string) gmmktime(10, 0, 0, 1, 1, 2098)), file_get_contents($next));
 check('the note with the date is not a stored page', 1, CacheOperations::stats(CACHE_ROOT)['files']);
-file_put_contents($next, (string) (time() + 60));
+file_put_contents($next, $note((string) (time() + 60)));
 check('a minute before nothing happens', false, $visit());
-file_put_contents($next, (string) (time() - 1));
+// Joomla shows what ends at 10:00:00 during that whole second.
+while (microtime(true) - time() > 0.5) {
+    usleep(10000);
+}
+file_put_contents($next, $note((string) time()));
+check('in the second of the date nothing happens yet', false, $visit());
+Factory::$conditions = [];
+unlink($next);
+$visit();
+check('and that date still counts', [], preg_grep('/^\w+_(up|down) (?!>= )/', Factory::$conditions));
+foreach (['#__content', '#__content_frontpage', '#__modules', '#__menu', '#__banners', '#__contact_details', '#__newsfeeds', '#__tags'] as $table) {
+    check('the dates of ' . $table . ' count', true, \in_array($table, Factory::$queried, true));
+}
+// A visit may read the dates just before someone saves, and write them after the purge.
+file_put_contents($next, 'before ' . (time() + 60));
+check('a date from before the last purge is looked up again', [false, $note((string) gmmktime(10, 0, 0, 1, 1, 2098))], [$visit(), file_get_contents($next)]);
+file_put_contents($next, $note((string) (time() - 1)));
 check('with purges on save off, neither do dates purge', false, $visit(['purge_strategy' => 'full', 'full_regenerate_on_save' => 0]));
 check('the first visit after the date purges, and the second does not', [true, false], [$visit(), $visit()]);
+// The visit that purges stores its own page: another date may come before the next visit.
+file_put_contents($next, $note((string) (time() - 1)));
+[$visitor, $app] = plugin('site', '/contacte');
+dispatch($visitor, new Event('onAfterInitialise'));
+$visitor->onAfterRoute(new AfterRouteEvent('onAfterRoute', ['subject' => $app]));
+check('the visit that purges can store its page', 'eligible', array_column($app->headers, 'value', 'name')['X-MAxCache-State'] ?? null);
+check('the visit that purges notes the next date before its page is rendered', $note((string) gmmktime(10, 0, 0, 1, 1, 2098)), (string) @file_get_contents($next));
 CacheOperations::purge(CACHE_ROOT);
 Factory::$tables = null;
 check('without a database the visit goes on', [false, false], [$visit(), is_file($next)]);

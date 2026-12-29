@@ -116,14 +116,22 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
     public function onAfterInitialise(Event $event): void
     {
         try {
-            if (
-                $this->purgesOnChange()
-                && ScheduledChanges::isDue(rtrim((string) $this->params->get('cache_root', '/var/cache/joomla-maxcache'), '/'))
-            ) {
+            if ($this->isScheduledChangeDue()) {
                 $this->purgeAll();
             }
         } catch (\Throwable $exception) {
             // Never answer a visitor with an error page for this; the next request tries again.
+        }
+    }
+
+    /** Also notes the next date, if nobody has done it since the last purge. */
+    private function isScheduledChangeDue(): bool
+    {
+        try {
+            return $this->purgesOnChange()
+                && ScheduledChanges::isDue(rtrim((string) $this->params->get('cache_root', '/var/cache/joomla-maxcache'), '/'));
+        } catch (\Throwable $exception) {
+            return false;
         }
     }
 
@@ -189,6 +197,8 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
 
         $this->gzipPath = $this->params->get('write_gzip', 0) ? $this->targetPath . '_gzip' : null;
         $this->purgeGeneration = CacheOperations::generation((string) $this->params->get('cache_root', '/var/cache/joomla-maxcache'));
+        // This request may have purged. Note the next date before rendering: the next visit may come after it.
+        $this->isScheduledChangeDue();
         $this->eligible = true;
         $this->emitDebugHeaders('eligible');
     }
@@ -445,6 +455,7 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
         $this->purgeAfterChange('com_config');
     }
 
+    /** YOOtheme asks for the same permission. A refusal can be a redirect or the login form, with no error code. */
     public function onAfterRespond(Event $event): void
     {
         $app = $this->getApplication();
@@ -455,6 +466,7 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
             && \in_array($input->getMethod(), ['POST', 'DELETE'], true)
             && \in_array(trim($input->getString('p', ''), '/'), self::YOOTHEME_CHANGES, true)
             && $app->getResponse()->getStatusCode() < 400
+            && $app->getIdentity()?->authorise('core.edit', 'com_templates')
         ) {
             $this->purgeAfterChange('com_templates');
         }

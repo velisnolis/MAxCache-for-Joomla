@@ -125,16 +125,20 @@ the old text until somebody purged by hand.
   clean `_system`, and the global configuration, written after the caches are cleaned.
 - `onAfterRespond`: YOOtheme Pro writes modules, the customizer and its templates directly
   in the database, the last ones in this event. The plugin looks at the route of the
-  request. Clearing the cache of YOOtheme counts too: it deletes images that stored pages
-  use.
+  request and at the user, who needs the permission that YOOtheme asks for (`core.edit` on
+  `com_templates`): the answer to a stranger can be a redirect or the login form. Clearing the
+  cache of YOOtheme counts too: it deletes images that stored pages use.
 
 One save purges several times. Only the last purge comes after everything is written, and
 purging an empty tree takes about a millisecond.
 
 `ScheduledChanges` covers start and end dates, which have no event. The first request that
-reaches Joomla after a purge writes the next date in `.next-change`, in the cache root. The
-first one after that date purges, which deletes the file. This runs in `onAfterInitialise`:
-Joomla does not reach `onAfterRoute` when the address does not exist.
+reaches Joomla after a purge writes the next date in `.next-change`, in the cache root, with
+the generation of the cache: a date from another generation is looked up again. A page is
+only rendered to be stored once that date is written, so a date that comes before the next
+request is not lost. The first request after that date purges. It waits until the second is
+over, because Joomla still shows what ends in it. This runs in `onAfterInitialise`: Joomla
+does not reach `onAfterRoute` when the address does not exist.
 
 A purge renames what it removes into a private `.purge-*` directory inside the
 cache root and deletes it from there, so visitors never write in a tree that is being
