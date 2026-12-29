@@ -6,3 +6,4 @@ pkg_maxcache-*.zip
 .DS_Store
 ADVERSARIAL-REVIEW.md
 t3-project-icon.png
+tests/live/config.sh

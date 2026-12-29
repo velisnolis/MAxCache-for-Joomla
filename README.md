@@ -61,7 +61,8 @@ Release notes are in [CHANGELOG.md](CHANGELOG.md).
 - `updates/pkg_maxcache.xml`: Joomla update feed
 - `docker/build-package.sh`: package build script
 - `scripts/maxcache-route-report.sh`: route diagnostics
-- `tests/`: local tests; `tests/integration/` needs an isolated Joomla 6
+- `tests/`: local tests; `tests/live/` checks a package on a real test site and
+  `tests/integration/` needs an isolated Joomla 6
 - `docs/architecture.md`: architecture notes
 - `CHANGELOG.md`: release notes
 
@@ -104,6 +105,10 @@ GitHub Actions runs the same checks on every pull request and push to `main`, on
 PHP 8.1 to 8.5, together with a syntax check and a package build
 (`.github/workflows/ci.yml`). The Joomla 6 integration run in `tests/integration/`
 is not part of CI: it needs an isolated Joomla installation.
+
+Before publishing a release, run `tests/live/run.sh`: it installs the built package on a
+test site served by `mod_maxcache`, checks what visitors and editors get, and restores the
+site. It needs a hosting account for tests; see `tests/live/README.md`.
 
 ## Runtime Safeguards
 
