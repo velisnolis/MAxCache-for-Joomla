@@ -93,7 +93,7 @@ function tableEvent(string $name, object $table, int $enabled, array $params = [
     }
     clearstatcache();
 
-    return [is_file(PAGE), $app->messages[0][1] ?? null, str_contains($app->messages[0][0] ?? '', 'contents of ' . JPATH_ROOT)];
+    return [is_file(PAGE), $app->messages[0][1] ?? null, str_contains($app->messages[0][0] ?? '', 'pages that MAx Cache stored in ' . JPATH_ROOT)];
 }
 
 // The plugin form, the extension manager and the console store the row; the list of plugins publishes it.
@@ -169,11 +169,26 @@ check('a block that cannot be removed is reported', [true, ['warning']], [$resul
 check('the message names the lines to delete', true, str_contains($messages[0][0] ?? '', HtaccessManager::BEGIN_MARKER));
 check('the pages are deleted anyway', false, file_exists(PAGE));
 
-// A mistaken cache root must not take the site with it.
+// The purge only takes the pages out of the public folders: here they cannot be deleted afterwards.
+if (\function_exists('posix_geteuid') && posix_geteuid() !== 0) {
+    storedPage();
+    file_put_contents(HTACCESS, $rules);
+    chmod(\dirname(PAGE), 0500);
+    [$result, $messages] = uninstall();
+    check('pages that cannot be deleted are reported', [true, ['warning'], true],
+        [$result, array_column($messages, 1), str_contains($messages[0][0] ?? '', CACHE_ROOT)]);
+    foreach (DirectoryOperations::listDirectories(CACHE_ROOT) as $directory) {
+        chmod($directory, 0700);
+    }
+}
+
+// A mistaken cache root must not take the site with it, neither here nor by hand.
 foreach (['the site' => JPATH_ROOT, 'a folder above the site' => \dirname(JPATH_ROOT)] as $case => $root) {
     file_put_contents(HTACCESS, $rules);
     [$result, $messages] = uninstall(['cache_root' => $root]);
     check('uninstalling refuses to delete ' . $case, [true, ['warning'], true], [$result, array_column($messages, 1), is_file(HTACCESS)]);
+    check('the message does not ask to empty ' . $case, [true, false],
+        [str_contains($messages[0][0] ?? '', 'pages that MAx Cache stored in ' . $root), str_contains($messages[0][0] ?? '', 'contents')]);
 }
 
 // Sites that disabled an earlier version keep serving its pages until they are deleted.

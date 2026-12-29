@@ -20,6 +20,8 @@ GitHub release with the installable ZIP.
 - A cache root that contains the site is now refused, as the site root already was.
 - `maxcache:diagnose` reports the pages that are still being served when the plugin was
   disabled without Joomla, for example in the database.
+- With the Apache snippet, `maxcache:warm` finds the stored pages with accents in their
+  address again. In 0.1.46 it requested them every time and reported them as not stored.
 
 No snippet reapply or purge is needed when updating from 0.1.45 or 0.1.46. If the plugin
 is disabled, the update deletes the pages that were still being served.

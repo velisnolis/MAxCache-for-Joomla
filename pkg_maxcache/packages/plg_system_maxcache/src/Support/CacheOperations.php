@@ -144,13 +144,20 @@ final class CacheOperations
         return ['root' => $root, 'removed' => true] + DirectoryOperations::discard($root, $paths);
     }
 
-    /** Purges the root and deletes it too, once nothing is going to be stored any more. */
+    /**
+     * Purges the root and deletes it too, once nothing is going to be stored any more.
+     *
+     * @throws \RuntimeException when something is left in it
+     */
     public static function remove(string $path, string $siteRoot): void
     {
         $root = self::purge($path, $siteRoot)['root'];
 
         @unlink($root . '/' . self::GENERATION_FILE);
-        @rmdir($root);
+
+        if (!@rmdir($root) && is_dir($root)) {
+            throw new \RuntimeException('That folder could not be deleted.');
+        }
     }
 
     /**

@@ -25,7 +25,8 @@ final class Uninstaller
         $pending = [];
 
         foreach ([
-            'Delete the contents of ' . $cacheRoot . ': the server may still be answering with those pages.'
+            // Never "the contents of": a mistaken cache root can be the folder of the site.
+            'Delete the pages that MAx Cache stored in ' . $cacheRoot . ': the server may still be answering with them.'
                 => static fn () => CacheOperations::remove($cacheRoot, JPATH_ROOT),
             'Delete ' . $lines . ' of ' . HtaccessManager::getHtaccessPath() . '.'
                 => static fn () => HtaccessManager::removeManagedBlock(),

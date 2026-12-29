@@ -494,7 +494,7 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
             CacheOperations::purge($root, JPATH_ROOT);
         } catch (\Throwable $exception) {
             $this->getApplication()->enqueueMessage(
-                'MAx Cache is disabled, but visitors may still get its stored pages. Delete the contents of '
+                'MAx Cache is disabled, but visitors may still get its stored pages. Delete the pages that MAx Cache stored in '
                     . $root . '. ' . $exception->getMessage(),
                 'error'
             );
