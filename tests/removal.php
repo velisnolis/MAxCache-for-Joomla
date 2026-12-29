@@ -21,6 +21,7 @@ use Vendor\Plugin\System\Maxcache\Extension\Maxcache;
 use Vendor\Plugin\System\Maxcache\Support\AtomicFileWriter;
 use Vendor\Plugin\System\Maxcache\Support\DirectoryOperations;
 use Vendor\Plugin\System\Maxcache\Support\HtaccessManager;
+use Vendor\Plugin\System\Maxcache\Support\SnippetBuilder;
 
 define('_JEXEC', 1);
 define('JPATH_ROOT', sys_get_temp_dir() . '/maxcache-removal-' . bin2hex(random_bytes(8)) . '/site');
@@ -152,6 +153,78 @@ foreach ([
     file_put_contents(HTACCESS, $before);
     check('uninstalling with the block ' . $case, [[true, []], $after], [uninstall(), file_get_contents(HTACCESS)]);
 }
+
+// Apache applies its rules in order. Below the one of Joomla for clean URLs, those of MAx Cache
+// only see /index.php; above the redirects of the site, they would answer before them.
+$apache = SnippetBuilder::buildApacheSnippet(['cache_root' => CACHE_ROOT]);
+$joomla = <<<'APACHE'
+# If the requested path and file is not /index.php and the request
+# has not already been internally rewritten to the index.php script
+RewriteCond %{REQUEST_URI} !^/index\.php
+# and the requested path and file doesn't directly match a physical file
+RewriteCond %{REQUEST_FILENAME} !-f
+
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule .* index.php [L]
+APACHE . "\n";
+$above = <<<'APACHE'
+# Joomla
+RewriteCond %{QUERY_STRING} GLOBALS(=|\[|\%[0-9A-Z]{0,2})
+RewriteRule .* index.php [F]
+RewriteRule ^old$ /index.php?id=3 [R=301,L]
+RewriteRule ^short$ index.php?id=3 [L]
+RewriteCond %{HTTPS} off
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+RewriteRule .* api/index.php [L]
+APACHE . "\n";
+$below = "\n# RewriteRule .* index.php [L]\nRewriteRule \"^(.*)\\.css\" \"$1\\.css\\.gz\" [QSA]\n";
+
+foreach ([
+    'the rules of Joomla' => [$above, $joomla . $below],
+    'the rules of Joomla after a blank line' => [$above . "\n", $joomla],
+    'indented rules in a container' => [$above . "<IfModule mod_rewrite.c>\n", preg_replace('/^(?=.)/m', "\t", $joomla) . "</IfModule>\n"],
+    'the block of another program' => ["# BEGIN other\n" . $above . "# END other\n", $joomla],
+    'Windows line endings' => [str_replace("\n", "\r\n", $above), str_replace("\n", "\r\n", $joomla . $below)],
+    'a condition in two lines' => [$above, "RewriteCond %{REQUEST_FILENAME} \\\n    !-f\nRewriteRule ^(.*)$ /index.php [QSA,L]"],
+    'nothing but the rules' => ['', $joomla],
+    'no rule for clean URLs' => [$above . "# RewriteRule .* index.php [L]\n", ''],
+] as $case => [$first, $last]) {
+    file_put_contents(HTACCESS, $first . $last);
+    HtaccessManager::applySnippet($apache);
+    $applied = (string) file_get_contents(HTACCESS);
+    [$before, $after] = explode(HtaccessManager::buildManagedBlock($apache), $applied) + [1 => 'no block'];
+    check("Apache rules, $case: they go between the redirects and Joomla", [trim($first), trim($last)], [trim($before), trim($after)]);
+    HtaccessManager::applySnippet($apache);
+    check("Apache rules, $case: applying them again changes nothing", $applied, file_get_contents(HTACCESS));
+    uninstall();
+    check("Apache rules, $case: uninstalling gives back the same .htaccess", $first . $last, file_get_contents(HTACCESS));
+}
+
+foreach (['Apache' => $apache, 'mod_maxcache' => $snippet] as $mode => $old) {
+    file_put_contents(HTACCESS, $above . $joomla . "\n" . HtaccessManager::buildManagedBlock($old) . "\n");
+    HtaccessManager::applySnippet($apache);
+    $contents = (string) file_get_contents(HTACCESS);
+    check("Apache rules: a $mode block below Joomla is moved", [$above, "\n" . $joomla], explode("\n" . HtaccessManager::buildManagedBlock($apache), $contents));
+}
+file_put_contents(HTACCESS, HtaccessManager::buildManagedBlock($apache . "\n# old") . "\n\n" . $above . $joomla);
+HtaccessManager::applySnippet($apache);
+check('Apache rules: a block that somebody put higher stays there', HtaccessManager::buildManagedBlock($apache) . "\n\n" . $above . $joomla, file_get_contents(HTACCESS));
+file_put_contents(HTACCESS, $above . $joomla);
+HtaccessManager::applySnippet($snippet);
+check('the block of mod_maxcache still goes at the end', $above . $joomla . "\n" . HtaccessManager::buildManagedBlock($snippet) . "\n", file_get_contents(HTACCESS));
+
+/** State shown for a block below the rule of Joomla. */
+function stateBelow(string $snippet, bool $cleanUrls): string
+{
+    global $above, $joomla;
+    file_put_contents(HTACCESS, $above . $joomla . HtaccessManager::buildManagedBlock($snippet));
+    Factory::$application = new Application('administrator', new Input([], '/'), new Identity(), ['sef_rewrite' => $cleanUrls]);
+
+    return HtaccessManager::getStatus($snippet)['state'];
+}
+check('Apache rules below Joomla are not reported as applied', 'outdated', stateBelow($apache, true));
+check('without clean URLs their place does not matter', 'applied', stateBelow($apache, false));
+check('nor does it for mod_maxcache', 'applied', stateBelow($snippet, true));
 
 unlink(HTACCESS);
 check('uninstalling without .htaccess', [true, []], uninstall());

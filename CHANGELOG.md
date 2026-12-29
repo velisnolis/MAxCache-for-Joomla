@@ -3,6 +3,24 @@
 Release notes for MAxCache for Joomla, newest first. Each version is published as a
 GitHub release with the installable ZIP.
 
+## 0.1.48
+
+Only for sites with the Apache snippet. Those with `mod_maxcache` do not change.
+
+- **The Apache snippet now works on sites with clean URLs.** The plugin wrote it at the end
+  of `.htaccess`, below the rule of Joomla that sends every address to `index.php`, so Joomla
+  rendered those pages on every visit although the status said `applied`. The block now goes
+  above that rule and below the redirects of the site.
+- If the block is below that rule, the status is `outdated` and applying the snippet moves it.
+- The stored page is only served over HTTPS. Visits over HTTP reach Joomla, which redirects
+  them with **Force HTTPS**.
+- With Admin Tools and clean URLs, the plugin refuses to apply the Apache snippet and says
+  why: the custom rules of Admin Tools go below those of Joomla.
+- `tests/live/run.sh` checks a package on a real Joomla before publishing it.
+
+After updating, sites with the Apache snippet have to apply it again. The others do not need
+to do anything.
+
 ## 0.1.47
 
 - **Disabling the plugin no longer leaves the site frozen.** The server went on

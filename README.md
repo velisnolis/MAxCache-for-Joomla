@@ -353,6 +353,15 @@ the applied hash, so the status field can report `applied`, `outdated` or
 custom footer rules and Admin Tools rebuilds the file; without it, the plugin writes
 its own managed block and warns if Admin Tools markers are present.
 
+The place of the `mod_maxcache` block does not matter. Apache applies the rules of its own
+snippet in order, so the plugin writes that block between the redirects of the site and
+Joomla's rule for clean URLs. If something leaves it below that rule, the status is
+`outdated` and applying the snippet moves it. Admin Tools only offers a place below: with
+clean URLs, the plugin refuses to apply the Apache snippet there.
+
+The Apache snippet answers HTTPS requests only, also behind a proxy that sends
+`X-Forwarded-Proto: https`. The others reach Joomla, which redirects them if it is set to.
+
 ## Disabling and Uninstalling
 
 The server answers with the stored pages without asking Joomla, so they must go when the
