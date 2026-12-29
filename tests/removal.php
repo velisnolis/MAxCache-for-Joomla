@@ -250,8 +250,8 @@ if (\function_exists('posix_geteuid') && posix_geteuid() !== 0) {
     [$result, $messages] = uninstall();
     check('pages that cannot be deleted are reported', [true, ['warning'], true],
         [$result, array_column($messages, 1), str_contains($messages[0][0] ?? '', CACHE_ROOT)]);
-    foreach (DirectoryOperations::listDirectories(CACHE_ROOT) as $directory) {
-        chmod($directory, 0700);
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator(CACHE_ROOT, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::SELF_FIRST) as $item) {
+        chmod((string) $item, 0700);
     }
 }
 

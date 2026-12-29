@@ -39,12 +39,14 @@ RSForm's page cache exclusion listener.
 - `tracking_query_params`: optional; server rules serve the canonical artifact when a
   query contains only these names. PHP never writes from such requests
 - `write_gzip`: write precompressed output alongside HTML
-- `purge_strategy`: full purge or targeted purge
+- `purge_strategy`: `targeted` (the default) purges after every change. `full` lets the site
+  choose: after every change, at intervals, or through Regular Labs Cache Cleaner. The names
+  come from versions before 0.1.49, when `targeted` only removed the pages of the article
 - `cache_form_pages`: store pages with a Joomla form token, replacing the token
   with a placeholder the browser fills on first interaction; off by default
 - `debug_headers`: add MAx Cache debug headers
 - `server_snippet_mode`: choose Apache / generic mod_maxcache snippet output
-- `site_hosts`: known frontend hosts for targeted purge and snippet generation
+- `site_hosts`: known frontend hosts for stored paths and snippet generation
 
 ## Request lifecycle
 
@@ -106,22 +108,37 @@ must precede sending the response. Joomla's generic browser-cache headers are
 added later by `respond()` and do not determine static write eligibility.
 
 6. Purge hooks
-Article and menu item save, state change and delete invalidate the affected URLs
-(`targeted`) or the whole tree (`full`). Category and module changes have no hook of
-their own yet. Saving the plugin's own settings cleans Joomla's caches but does not
-purge static files.
+Every change that visitors can see purges the whole tree. An article can be in blogs, in
+modules of every page and in the dynamic content of a page builder, and nothing records
+where. Up to 0.1.48 the plugin only removed the pages of the article, and the others kept
+the old text until somebody purged by hand.
 
-A targeted purge does not rebuild public URLs. The administrator lacks the site's
-routing rules (the Language Filter only adds its prefix on the site), so
-`PurgePathResolver` returns the end of the path, which is the same in every language
-and SEF setting: the article alias, `id-alias` and the paths of the menu items that
-show it. `TargetedPurge` removes the stored directories that end that way under the
-known hosts. It can remove an unrelated page with the same alias, which is stored
-again on its next visit.
+- `onContentCleanCache`: every model of Joomla cleans its caches after a change, also when
+  it sorts a list or duplicates a module, which have no event of their own. The group says
+  which extension changed. `PUBLIC_COMPONENTS` has the ones that count: looking for updates
+  cleans `_system`, and backup tools clean their own, many times a day. On the site this
+  event is ignored, because a visitor who rates an article also causes it.
+- `onContentAfterSave`, with the lowest priority: custom fields are saved in this event,
+  after the caches are cleaned. `onContentChangeState` and `onContentAfterDelete` cover
+  code that does not use the models.
+- `onExtensionAfterSave` and `onApplicationAfterSave`: options of components, which only
+  clean `_system`, and the global configuration, written after the caches are cleaned.
+- `onAfterRespond`: YOOtheme Pro writes modules, the customizer and its templates directly
+  in the database, the last ones in this event. The plugin looks at the route of the
+  request. Clearing the cache of YOOtheme counts too: it deletes images that stored pages
+  use.
 
-Both purges rename what they remove into a private `.purge-*` directory inside the
-cache root and delete it from there, so visitors never write in a tree that is being
-deleted. Each purge also renews `.generation` in the cache root. A request reads it
+One save purges several times. Only the last purge comes after everything is written, and
+purging an empty tree takes about a millisecond.
+
+`ScheduledChanges` covers start and end dates, which have no event. The first request that
+reaches Joomla after a purge writes the next date in `.next-change`, in the cache root. The
+first one after that date purges, which deletes the file. This runs in `onAfterInitialise`:
+Joomla does not reach `onAfterRoute` when the address does not exist.
+
+A purge renames what it removes into a private `.purge-*` directory inside the
+cache root and deletes it from there, so visitors never write in a tree that is being
+deleted. It also renews `.generation` in the cache root. A request reads it
 before Joomla loads the content and again before writing, and does not store the page
 if it changed.
 
@@ -178,5 +195,5 @@ hash, so the admin UI and `maxcache:status` report:
 ## Not implemented
 
 - query-specific cache keys: requests with a query string are never stored
-- purge graph for categories, blogs and modules that list a changed article
+- purging only the pages that show a change
 - cache warm-up beyond the top-level menu items requested by `maxcache:warm`

@@ -316,6 +316,7 @@ namespace MaxcacheTests {
         }
 
         public function getCmd(string $key, string $default = ''): string { return (string) ($this->values[$key] ?? $default); }
+        public function getString(string $key, string $default = ''): string { return (string) ($this->values[$key] ?? $default); }
         public function getInt(string $key, int $default = 0): int { return (int) ($this->values[$key] ?? $default); }
         public function getMethod(): string { return (string) ($this->values['method'] ?? 'GET'); }
     }

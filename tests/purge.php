@@ -12,6 +12,7 @@ use Joomla\CMS\Event\Application\BeforeRespondEvent;
 use Joomla\CMS\Event\Model\AfterSaveEvent;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Uri\Uri;
+use Joomla\Event\Event;
 use MaxcacheTests\Application;
 use MaxcacheTests\Database;
 use MaxcacheTests\Identity;
@@ -56,10 +57,10 @@ function check(string $label, mixed $expected, mixed $actual): void
     }
 }
 
-function plugin(string $client, string $request = '/', array $params = []): array
+function plugin(string $client, string $request = '/', array $params = [], array $input = []): array
 {
     Uri::$request = $request;
-    $app = new Application($client, new Input([], $request), new Identity());
+    $app = new Application($client, new Input($input, $request), new Identity());
     Factory::$application = $app;
     $plugin = new Maxcache(['params' => $params + ['cache_root' => CACHE_ROOT, 'site_hosts' => 'example.test', 'debug_headers' => 1]]);
     $plugin->setApplication($app);
@@ -81,78 +82,128 @@ function store(string $path, string $mode = 'mod_maxcache'): string
     return $file;
 }
 
-/** @return string[] URLs whose stored page survives the save. */
-function survivors(array $urls, string $context, array $item, array $params = []): array
+/** Calls the plugin as Joomla does, through the events it subscribes to. */
+function dispatch(Maxcache $plugin, Event $event): void
+{
+    $listener = Maxcache::getSubscribedEvents()[$event->name];
+    $plugin->{((array) $listener)[0]}($event);
+}
+
+/** Whether the stored pages are gone after an event. */
+function purges(Event $event, string $client = 'administrator', array $params = [], array $input = [], int $status = 200): bool
 {
     CacheOperations::purge(CACHE_ROOT);
-    $files = array_combine($urls, array_map(static fn (string $url): string => store($url, $params['server_snippet_mode'] ?? 'mod_maxcache'), $urls));
-    [$plugin] = plugin('administrator', '/administrator/index.php', $params);
-    $plugin->onContentAfterSave(new AfterSaveEvent('onContentAfterSave', ['context' => $context, 'subject' => (object) $item]));
+    $files = [store('/'), store('/ca/noticies/hola-mon')];
+    [$plugin, $app] = plugin($client, '/administrator/index.php', $params, $input);
+    $app->statusCode = $status;
+    dispatch($plugin, $event);
     clearstatcache();
+    $left = count(array_filter($files, 'is_file'));
+    check($event->name . ' purges all or nothing', true, $left === 0 || $left === count($files));
 
-    return array_keys(array_filter($files, 'is_file'));
+    return $left === 0;
+}
+
+function saved(string $context, string $event = 'onContentAfterSave'): AfterSaveEvent
+{
+    return new AfterSaveEvent($event, ['context' => $context, 'subject' => (object) ['id' => 42, 'alias' => 'hola-mon']]);
+}
+
+function cleaned(string $group): Event
+{
+    return new Event('onContentCleanCache', ['defaultgroup' => $group]);
 }
 
 mkdir(CACHE_ROOT);
-$languages = [['sef' => 'ca'], ['sef' => 'es']];
-$article = ['id' => 42, 'catid' => 3, 'alias' => 'hola-mon', 'language' => '*'];
+Factory::$tables = ['#__languages' => [['sef' => 'ca'], ['sef' => 'es']], '#__menu' => [], '#__extensions' => [['enabled' => 1]]];
 
-// Single language, SEF paths with and without ids, and the .html suffix.
-Factory::$tables = ['#__languages' => [['sef' => 'ca']], '#__menu' => [], '#__extensions' => [['enabled' => 1]]];
-check('saving an article purges it wherever its category is published', ['/', '/noticies', '/noticies/hola-mon-2'],
-    survivors(['/', '/noticies', '/noticies/hola-mon', '/noticies/42-hola-mon', '/noticies/hola-mon.html',
-        '/index.php/noticies/hola-mon', '/noticies/hola-mon-2'], 'com_content.article', $article));
+// What visitors can see. An article can be in any page: blogs, modules, a page builder.
+foreach (['com_content.article', 'com_content.form', 'com_categories.category', 'com_menus.item', 'com_menus.menu', 'com_tags.tag', 'com_contact.contact', 'com_fields.field'] as $context) {
+    check('saving ' . $context . ' purges', true, purges(saved($context)));
+}
+check('saving an article on the site purges', true, purges(saved('com_content.form'), 'site'));
+foreach (['com_modules.module', 'com_templates.style', 'com_config.component', 'com_plugins.plugin', 'com_languages.language'] as $context) {
+    check('saving ' . $context . ' purges', true, purges(saved($context, 'onExtensionAfterSave')));
+}
+foreach (['onContentChangeState', 'onContentAfterDelete'] as $name) {
+    check($name . ' of an article purges', true, purges(new Event($name, ['context' => 'com_content.article'])));
+}
+check('saving the global configuration purges', true, purges(new Event('onApplicationAfterSave')));
+// Sorting a list and duplicating a module only clean the caches of Joomla.
+foreach (['com_content', 'com_content.article', 'com_modules', 'mod_articles_latest', 'com_menus', 'com_templates'] as $group) {
+    check('cleaning the group ' . $group . ' purges', true, purges(cleaned($group)));
+}
 
-// The menu item of an article has its own path, usually different from the alias.
-Factory::$tables['#__menu'] = [['path' => 'empresa/qui-som', 'home' => 0]];
-check('saving an article purges the menu items that show it', ['/', '/qui-som', '/empresa'],
-    survivors(['/', '/qui-som', '/empresa', '/empresa/qui-som', '/empresa/qui-som.html', '/index.php/empresa/qui-som'],
-        'com_content.article', $article));
+// What they cannot see, and what happens in the background.
+foreach (['com_users.user', 'com_scheduler.task', ''] as $context) {
+    check('saving ' . $context . ' purges nothing', false, purges(saved($context)));
+}
+foreach (['_system' => 'looking for updates', 'com_akeebabackup' => 'a backup', 'com_users' => 'a user', 'com_users.user' => 'a field of the users'] as $group => $case) {
+    check('the cache cleaned by ' . $case . ' purges nothing', false, purges(cleaned($group)));
+}
+check('a visitor who rates an article purges nothing', false, purges(cleaned('com_content'), 'site'));
 
-// Multilingual: the menu path never carries the language prefix.
-Factory::$tables['#__languages'] = $languages;
-check('saving an article purges it under every language prefix', ['/ca', '/es', '/ca/empresa'],
-    survivors(['/ca', '/es', '/ca/empresa', '/ca/empresa/qui-som', '/es/empresa/qui-som', '/ca/bloc/hola-mon', '/index.php/ca/bloc/hola-mon'],
-        'com_content.article', $article));
+// YOOtheme writes in the database without the models of Joomla.
+$yootheme = static fn (string $route, string $method = 'POST', int $status = 200, string $option = 'com_ajax'): bool
+    => purges(new Event('onAfterRespond'), 'administrator', [], ['option' => $option, 'p' => $route, 'method' => $method], $status);
+foreach (['customizer', 'module', 'builder/template', 'builder/template/reorder', 'theme/style', 'cache/clear'] as $route) {
+    check('YOOtheme: ' . $route . ' purges', true, $yootheme($route));
+}
+check('YOOtheme: deleting a template purges', true, $yootheme('builder/template', 'DELETE'));
+check('YOOtheme: opening the customizer purges nothing', false, $yootheme('customizer', 'GET'));
+check('YOOtheme: a refused save purges nothing', false, $yootheme('customizer', 'POST', 403));
+check('YOOtheme: the preview of the builder purges nothing', false, $yootheme('builder/encode'));
+check('YOOtheme: another component purges nothing', false, $yootheme('customizer', 'POST', 200, 'com_content'));
 
-// An article shown by a home menu item lives at / or /<language>.
-Factory::$tables['#__menu'] = [['path' => 'inici', 'home' => 1]];
-check('saving the home article purges the home pages and nothing below them', ['/contacte', '/ca/contacte'],
-    survivors(['/', '/ca', '/es', '/index.php/es', '/contacte', '/ca/contacte'], 'com_content.article', $article));
+// The strategy decides whether changes purge.
+$module = saved('com_modules.module', 'onExtensionAfterSave');
+check('full strategy: purges on save by default', true, purges($module, 'administrator', ['purge_strategy' => 'full']));
+check('full strategy: not when it is off', false, purges($module, 'administrator', ['purge_strategy' => 'full', 'full_regenerate_on_save' => 0]));
 
-// The front-end editor saves the same article under another context.
-Factory::$tables['#__menu'] = [];
-check('saving an article from the front end purges it too', ['/ca/bloc'],
-    survivors(['/ca/bloc', '/ca/bloc/hola-mon'], 'com_content.form', $article));
-
-// Accented aliases: the browser encodes them, the administrator has them as text.
-Factory::$tables['#__menu'] = [['path' => 'què fem/d’instal·lacions', 'home' => 0]];
+// The visit itself, as the plugin receives it.
 foreach (['mod_maxcache', 'apache'] as $mode) {
-    check($mode . ': saving an article with accents purges its page', ['/ca/qu%C3%A8%20fem', '/ca/formaci%C3%B3-2'],
-        survivors(['/ca/qu%C3%A8%20fem', '/ca/qu%C3%A8%20fem/d%E2%80%99instal%C2%B7lacions', '/ca/bloc/formaci%C3%B3', '/ca/bloc/42-formaci%C3%B3.html', '/ca/formaci%C3%B3-2'],
-            'com_content.article', ['alias' => 'formació'] + $article, ['server_snippet_mode' => $mode]));
-    // The visit itself, as the plugin receives it.
     CacheOperations::purge(CACHE_ROOT);
-    Factory::$tables['#__menu'] = [];
     [$visitor, $app] = plugin('site', '/bloc/formaci%C3%B3', ['server_snippet_mode' => $mode]);
     $visitor->onAfterRoute(new AfterRouteEvent('onAfterRoute', ['subject' => $app]));
     $app->body = '<html>text</html>';
     $visitor->onBeforeRespond(new BeforeRespondEvent('onBeforeRespond', ['subject' => $app]));
     check($mode . ': a visit stores the page where the server looks for it', true,
         is_file(CACHE_ROOT . '/example.test/bloc/' . ($mode === 'apache' ? 'formació' : 'formaci%c3%b3') . '/index-https.html'));
-    Factory::$tables['#__menu'] = [['path' => 'què fem/d’instal·lacions', 'home' => 0]];
 }
 
-// Changing the snippet mode must not leave a page that comes back later.
+// Start and end dates: Joomla has no event for them, so the first request after one purges.
+$visit = static function (array $params = []): bool {
+    $file = store('/bloc');
+    [$visitor] = plugin('site', '/contacte', $params);
+    dispatch($visitor, new Event('onAfterInitialise'));
+    clearstatcache();
+
+    return !is_file($file);
+};
+$next = CACHE_ROOT . '/.next-change';
+$tables = Factory::$tables;
 CacheOperations::purge(CACHE_ROOT);
-$files = [store('/bloc/formaci%C3%B3', 'apache'), store('/bloc/formaci%C3%B3', 'mod_maxcache')];
-[$editor] = plugin('administrator');
-$editor->onContentAfterSave(new AfterSaveEvent('onContentAfterSave', ['context' => 'com_content.article', 'subject' => (object) (['alias' => 'formació'] + $article)]));
-check('a purge covers the names of both server modes', [false, false], array_map('is_file', $files));
+check('without dates no visit purges', [false, false, ''], [$visit(), $visit(), file_get_contents($next)]);
+CacheOperations::purge(CACHE_ROOT);
+check('a purge forgets the next date', false, is_file($next));
+Factory::$tables['#__content'] = [['publish_up' => '2099-01-01 10:00:00']];
+Factory::$tables['#__modules'] = [['publish_down' => '2098-01-01 10:00:00']];
+check('a visit before the date does not purge', [false, false], [$visit(), $visit()]);
+check('the nearest date counts, in UTC', (string) gmmktime(10, 0, 0, 1, 1, 2098), file_get_contents($next));
+check('the note with the date is not a stored page', 1, CacheOperations::stats(CACHE_ROOT)['files']);
+file_put_contents($next, (string) (time() + 60));
+check('a minute before nothing happens', false, $visit());
+file_put_contents($next, (string) (time() - 1));
+check('with purges on save off, neither do dates purge', false, $visit(['purge_strategy' => 'full', 'full_regenerate_on_save' => 0]));
+check('the first visit after the date purges, and the second does not', [true, false], [$visit(), $visit()]);
+CacheOperations::purge(CACHE_ROOT);
+Factory::$tables = null;
+check('without a database the visit goes on', [false, false], [$visit(), is_file($next)]);
+Factory::$tables = $tables;
 
 // Joomla would hand its stored copy of the old structured data to the next page.
 Factory::$cleanedCacheGroups = [];
-survivors([], 'com_content.article', $article);
+purges(saved('com_content.article'));
 check('saving an article renews the structured data Joomla keeps', ['clean schemaorg'], Factory::$cleanedCacheGroups);
 
 // Updating removes the page of /index.php that older versions stored, and only that one.
@@ -187,16 +238,6 @@ unlink(CACHE_ROOT . '/example.test/qu%C3%A8-fem/foto.jpg');
 check('updating leaves only names the server looks for', ['formaci%c3%b3', 'bon%20dia', 'què-fem', 'web', 'C3'],
     array_values(array_filter($names, static fn (string $name): bool => is_dir(CACHE_ROOT . '/example.test/' . $name))));
 
-// Menu items.
-Factory::$tables['#__menu'] = [];
-check('saving a menu item purges its page and its children', ['/ca', '/ca/contacte'],
-    survivors(['/ca', '/ca/contacte', '/ca/serveis', '/ca/serveis/web', '/ca/serveis.html'], 'com_menus.item',
-        ['id' => 7, 'path' => 'serveis', 'alias' => 'serveis', 'home' => 0]));
-check('saving a home menu item purges everything', [],
-    survivors(['/', '/ca', '/ca/contacte'], 'com_menus.item', ['id' => 1, 'path' => 'inici', 'alias' => 'inici', 'home' => 1]));
-check('other content types purge nothing', ['/ca'],
-    survivors(['/ca'], 'com_users.user', ['id' => 1, 'alias' => 'ca']));
-
 // maxcache:warm looks for the file that a visit stores.
 foreach (['MaxcacheState', 'WarmPlanner'] as $class) {
     require_once __DIR__ . '/../pkg_maxcache/packages/plg_console_maxcache/src/Support/' . $class . '.php';
@@ -213,10 +254,11 @@ foreach (['mod_maxcache', 'apache'] as $mode) {
 // A failing purge must not turn a saved article into an error page.
 if (\function_exists('posix_geteuid') && posix_geteuid() !== 0) {
     $file = store('/bloqueig/hola-mon');
-    chmod(CACHE_ROOT, 0500);
+    // Joomla can write in the root but not take this folder out of it.
+    chmod(CACHE_ROOT . '/example.test', 0500);
     [$plugin, $app] = plugin('administrator');
-    $plugin->onContentAfterSave(new AfterSaveEvent('onContentAfterSave', ['context' => 'com_content.article', 'subject' => (object) $article]));
-    chmod(CACHE_ROOT, 0755);
+    dispatch($plugin, saved('com_content.article'));
+    chmod(CACHE_ROOT . '/example.test', 0755);
     check('a failed purge warns the editor', 'warning', $app->messages[0][1] ?? null);
     check('a failed purge keeps the stored page', true, is_file($file));
 }
@@ -224,9 +266,9 @@ if (\function_exists('posix_geteuid') && posix_geteuid() !== 0) {
 // A page rendered from content read before a purge must not be stored after it.
 foreach ([
     'full purge' => static fn () => CacheOperations::purge(CACHE_ROOT),
-    'targeted purge' => static function () use ($article): void {
+    'saving' => static function (): void {
         [$editor] = plugin('administrator');
-        $editor->onContentAfterSave(new AfterSaveEvent('onContentAfterSave', ['context' => 'com_content.article', 'subject' => (object) $article]));
+        dispatch($editor, saved('com_content.article'));
     },
     'no purge' => static fn () => null,
 ] as $label => $purge) {

@@ -15,6 +15,7 @@ use Joomla\CMS\Factory;
 use Joomla\CMS\Session\Session;
 use Joomla\CMS\Table\Category;
 use Joomla\CMS\Table\Content;
+use Joomla\CMS\Table\Module;
 use Joomla\CMS\Table\Table;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Session\SessionInterface;
@@ -103,5 +104,13 @@ foreach (['ca' => ['inici-ca', 'noticies'], 'es' => ['inicio-es', 'noticias']] a
 }
 $ids['menu-home'] = (int) $value("SELECT id FROM #__menu WHERE home = 1 AND client_id = 0 AND language = '*'");
 $db->setQuery('UPDATE #__menu SET link = ' . $db->quote($single('front')) . ", params = '{}', type = 'component', component_id = $component WHERE id = {$ids['menu-home']}")->execute();
+
+// In every page, for the checks that publish them: a text, the latest articles and a menu.
+$position = $value("SELECT template FROM #__template_styles WHERE home = '1' AND client_id = 0") === 'yootheme' ? 'bottom' : 'bottom-a';
+foreach (['custom' => '{}', 'articles_latest' => json_encode(['catid' => [$ids['category']], 'count' => 20, 'user_id' => '0']), 'menu' => json_encode(['menutype' => 'mxlab'])] as $type => $params) {
+    $ids['module-' . $type] = save(new Module($db), ['title' => 'MXLAB ' . $type, 'module' => 'mod_' . $type, 'position' => $position, 'published' => 0,
+        'content' => '', 'access' => 1, 'showtitle' => 1, 'client_id' => 0, 'language' => '*', 'params' => $params, 'ordering' => 1]);
+    $db->setQuery("INSERT INTO #__modules_menu (moduleid, menuid) VALUES ({$ids['module-' . $type]}, 0)")->execute();
+}
 
 echo json_encode($ids);

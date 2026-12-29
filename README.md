@@ -24,8 +24,9 @@ Joomla auto-updates.
   including the exclusions saved in Joomla's `System - Cache`
 - deterministic static cache paths, with language and optional mobile variants
 - optional gzip artifacts
-- targeted purge on article and menu item save, state change and delete; full purge
-  from the administrator, the console, a schedule, or another extension
+- purge after any change that visitors can see: articles, categories, modules, menus,
+  templates, settings and what YOOtheme Pro saves, and when a start or end date comes;
+  also from the administrator, the console, a schedule, or another extension
 - generated Apache / `mod_maxcache` snippet with preview, status detection and an
   explicit `Apply snippet` action with backup, also through Akeeba Admin Tools
 - dynamic module fragments and on-demand CSRF tokens for cached pages
@@ -41,10 +42,12 @@ Known limits:
   Apache answers with an error when a rule points to such a file.
 - `/index.php` itself is always rendered by Joomla. On a site without URL rewriting it
   is the address of the home page; `/` is stored as usual.
-- Targeted purge covers the changed article and the menu items that link to it, in
-  every language and URL form. Category, blog and module listings that show the
-  article keep their stored copy until a full purge, and so does the old URL after an
-  alias changes.
+- Every change purges the whole cache, because a list, a module or a page builder can
+  show it in any page.
+- Extensions that write in the database without the models of Joomla do not purge.
+  They can [ask for it](#purging-from-another-extension).
+- When a start or end date comes, the pages change with the next request that reaches
+  Joomla, not at that second: stored pages are served without PHP.
 - After a purge, `maxcache:warm` rebuilds only the top-level menu pages, and only
   when it is run. For every other page the first visitor pays for the full Joomla
   render.
@@ -207,7 +210,7 @@ Requirements and limits:
   can stay enabled and an RSForm update that re-enables it changes nothing. Any
   other `pagecache` plugin that excludes the page is still obeyed, and so is
   RSForm's when the option is off.
-- Purge after changing the setting, and test every form on the site.
+- Test every form on the site after changing the setting.
 
 Tested on Joomla 6.2 in a real browser, loading the stored page:
 

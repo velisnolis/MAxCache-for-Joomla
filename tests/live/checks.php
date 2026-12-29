@@ -137,12 +137,13 @@ $groups['purge'] = static function (): void {
             'front' => ['/'],
             'other' => ["$base/mx-blog/mx-other$end"],
         ];
-        $visitAll = static fn () => array_map(visit(...), array_merge(...array_values($urls)));
+        $blogs = $languages ? ["$base/ca/noticies$end", "$base/es/noticias$end"] : ["$base/mx-blog$end"];
+        $visitAll = static fn () => array_map(visit(...), array_merge($blogs, ...array_values($urls)));
         $visitAll();
         foreach (array_merge(...array_values($urls)) as $path) {
             checkStatic($form, $path);
         }
-        $edit = static function (string $name, string $where, callable $save) use ($form, $urls, $visitAll): void {
+        $edit = static function (string $name, string $where, callable $save) use ($form, $urls, $blogs, $visitAll): void {
             $visitAll();
             $title = "MXLAB mx-$name v" . nextNumber();
             $save($title);
@@ -150,14 +151,9 @@ $groups['purge'] = static function (): void {
                 $page = visit($path);
                 check("$form: $path shows the article saved in the $where", $page->titles() === $title, $page->served());
             }
-            foreach ($urls as $other => $paths) {
-                // Joomla has one menu for each language: saving a home page affects all of them.
-                if ($other !== $name && !(str_starts_with($name, 'home-') && str_starts_with($other, 'home-'))) {
-                    foreach ($paths as $path) {
-                        $page = visit($path);
-                        check("$form: $path stays stored after saving mx-$name in the $where", $page->isStatic(), $page->served());
-                    }
-                }
+            foreach ($blogs as $path) {
+                $page = visit($path);
+                check("$form: $path lists the article saved in the $where", !in_array($name, ['article', 'page'], true) || str_contains($page->titles(), $title), $page->served());
             }
         };
         foreach (array_diff(array_keys($urls), ['other']) as $name) {
@@ -169,10 +165,7 @@ $groups['purge'] = static function (): void {
 
         $visitAll();
         saveMenuItem('menu-page');
-        check("$form: saving a menu item renews its page", !visit($urls['page'][0])->isStatic());
-        $visitAll();
-        saveMenuItem('menu-home');
-        check("$form: saving the home menu item empties the cache", stored() === [], implode(' ', stored()));
+        check("$form: saving a menu item empties the cache", stored() === [], implode(' ', stored()));
 
         $editor = new Browser();
         [$fields, $action] = form($editor->get("$base/component/users/login$end", true), 'com-users-login__form');
@@ -182,6 +175,127 @@ $groups['purge'] = static function (): void {
             [$fields, $action] = form($editor->get('/index.php?option=com_content&task=article.edit&a_id=' . $ids['article'], true), 'adminForm');
             $editor->post($action, ['jform[title]' => $title, 'task' => 'article.save'] + $fields);
         });
+    }
+};
+
+// A change can be seen in pages of other content: lists, modules and menus.
+$groups['changes'] = static function (): void {
+    global $ids;
+    prepare();
+    $modules = $ids['module-custom'] . ',' . $ids['module-articles_latest'] . ',' . $ids['module-menu'];
+    sql("UPDATE #__modules SET published = 1 WHERE id IN ($modules)");
+    $other = '/mx-blog/mx-other';
+    $list = static fn (string $view, string $task, int ...$items): string => task(['option' => 'com_' . (['articles' => 'content', 'items' => 'menus'][$view] ?? $view),
+        'view' => $view, 'extension' => 'com_content', 'menutype' => 'mxlab', 'task' => $view . '.' . $task, 'cid[]' => $items, 'order[]' => range(1, count($items))]);
+    // The page is stored before the change, and afterwards it has the text or not.
+    $renews = static function (string $change, callable $do, string $text = '', bool $shown = true) use ($other): void {
+        visit($other);
+        check("$change: $other is stored before", ($page = visit($other))->isStatic(), $page->served());
+        $answer = $do();
+        $page = visit($other);
+        check("$change: $other is renewed", !$page->isStatic(), $page->served() . ' ' . $answer);
+        check("$change: visitors see it", $text === '' || str_contains($page->body, $text) === $shown, $page->served() . ' ' . $answer);
+    };
+    $keeps = static function (string $change, callable $do) use ($other): void {
+        visit($other);
+        $do();
+        $page = visit($other);
+        check("$change: $other stays stored", $page->isStatic(), $page->served());
+    };
+
+    try {
+        $renews('saving a module', static fn () => saveForm('com_modules', 'module.edit&id=' . $ids['module-custom'], 'module-form', ['jform[title]' => 'MXMODULE one', 'task' => 'module.save']), 'MXMODULE one');
+        $renews('unpublishing a module', static fn () => $list('modules', 'unpublish', $ids['module-custom']), 'MXMODULE one', false);
+        $renews('publishing a module', static fn () => $list('modules', 'publish', $ids['module-custom']), 'MXMODULE one');
+        $renews('sorting the modules', static fn () => $list('modules', 'saveOrderAjax', $ids['module-menu'], $ids['module-custom']));
+        $renews('duplicating a module', static fn () => $list('modules', 'duplicate', $ids['module-custom']));
+
+        $renews('renaming an article', static fn () => saveArticle('article', 'MXLAB renamed'), 'MXLAB renamed');
+        $renews('unpublishing an article', static fn () => $list('articles', 'unpublish', $ids['article']), 'MXLAB renamed', false);
+        $renews('publishing an article', static fn () => $list('articles', 'publish', $ids['article']), 'MXLAB renamed');
+        $renews('featuring an article', static fn () => $list('articles', 'featured', $ids['article']));
+        $renews('sorting the articles', static fn () => $list('articles', 'saveOrderAjax', $ids['page'], $ids['article']));
+        $new = static fn () => saveForm('com_content', 'article.add', 'item-form', ['jform[title]' => 'MXLAB new', 'jform[alias]' => 'mx-new', 'jform[catid]' => $ids['category'], 'jform[state]' => '1', 'task' => 'article.save']);
+        $renews('a new article', $new, 'MXLAB new');
+        $renews('trashing an article', static fn () => $list('articles', 'trash', (int) value("SELECT id FROM #__content WHERE alias = 'mx-new'")), 'MXLAB new', false);
+        visit('/mx-blog/mx-article');
+        $renews('changing an alias', static fn () => saveForm('com_content', 'article.edit&id=' . $ids['article'], 'item-form', ['jform[alias]' => 'mx-moved', 'task' => 'article.save']), '/mx-blog/mx-moved');
+        check('changing an alias: the old address is not stored', !visit('/mx-blog/mx-article')->isStatic());
+
+        $category = 'category.edit&extension=com_content&id=' . $ids['category'];
+        $renews('saving a category', static fn () => saveForm('com_categories', $category, 'item-form', ['jform[title]' => 'MXCATEGORY', 'task' => 'category.save']));
+        $renews('sorting the categories', static fn () => $list('categories', 'saveOrderAjax', $ids['category']));
+        $renews('unpublishing a category', static fn () => $list('categories', 'unpublish', $ids['category']), 'MXLAB renamed', false);
+        $list('categories', 'publish', $ids['category']);
+
+        $renews('renaming a menu item', static fn () => saveForm('com_menus', 'item.edit&id=' . $ids['menu-page'], 'item-form', ['jform[title]' => 'MXMENU', 'task' => 'item.save']), 'MXMENU');
+        $renews('sorting a menu', static fn () => $list('items', 'saveOrderAjax', $ids['menu-page']));
+        $renews('unpublishing a menu item', static fn () => $list('items', 'unpublish', $ids['menu-page']), 'MXMENU', false);
+        $list('items', 'publish', $ids['menu-page']);
+
+        $style = value("SELECT id FROM #__template_styles WHERE home = '1' AND client_id = 0");
+        $renews('saving a template style', static fn () => saveForm('com_templates', 'style.edit&id=' . $style, 'style-form', ['task' => 'style.save']));
+        $plugin = value("SELECT extension_id FROM #__extensions WHERE type = 'plugin' AND folder = 'content' AND element = 'pagebreak'");
+        $renews('saving a plugin', static fn () => saveForm('com_plugins', 'plugin.edit&extension_id=' . $plugin, 'style-form', ['task' => 'plugin.save']));
+        $options = static function (string $url, string $form, string $task): string {
+            [$fields] = form(admin()->get('/administrator/index.php?option=com_config' . $url, true), $form);
+            return messages(admin()->post('/administrator/index.php?option=com_config', ['task' => $task] + $fields));
+        };
+        $renews('saving the options of a component', static fn () => $options('&view=component&component=com_content', 'component-form', 'component.apply'));
+        $renews('saving the global configuration', static fn () => $options('', 'application-form', 'application.apply'));
+
+        // Joomla keeps the same caches for them, or none that visitors can see.
+        $keeps('saving a user', static fn () => saveForm('com_users', 'user.edit&id=' . value("SELECT id FROM #__users WHERE username = 'mxlab'"), 'user-form', ['jform[name]' => 'mxlab two', 'task' => 'user.save']));
+        $keeps('looking for updates', static fn () => mustConsole('update:extensions:check'));
+        $keeps('looking for updates in the administrator', static fn () => task(['option' => 'com_installer', 'view' => 'update', 'task' => 'update.purge']));
+        $keeps('emptying the cache of Joomla', static fn () => mustConsole('cache:clean'));
+
+        // Nothing happens in Joomla at the date: the first request that reaches it renews the pages.
+        sql("UPDATE #__content SET title = 'MXLAB scheduled', publish_up = UTC_TIMESTAMP() + INTERVAL 6 SECOND WHERE id = {$ids['page']}");
+        $date = microtime(true) + 6;
+        purge();
+        visit($other);
+        $page = checkStatic('before the date', $other);
+        check('before the date: the article is not listed', !str_contains($page->body, 'MXLAB scheduled'));
+        visit('/this-page-does-not-exist');
+        checkStatic('before the date, after another visit', $other);
+        usleep((int) max(0, ($date - microtime(true) + 1) * 1e6));
+        visit('/this-page-does-not-exist');
+        check('after the date: the article is listed', str_contains(visit($other)->body, 'MXLAB scheduled'));
+        checkStatic('after the date', $other);
+
+        if (!value("SELECT COUNT(*) FROM #__extensions WHERE type = 'template' AND element = 'yootheme'")) {
+            echo "  Without YOOtheme Pro: it is not installed.\n";
+            return;
+        }
+        preg_match('/"csrf\.token":"([0-9a-f]{32})"/', admin()->get('/administrator/index.php?option=com_content&view=articles', true)->body, $token);
+        admin()->headers = ['X-XSRF-Token: ' . $token[1]];
+        $yootheme = static fn (string $route, array $fields = []): string => (string) admin()->post('/administrator/index.php?option=com_ajax&p=' . $route, $fields)->code;
+        $renews('YOOtheme, a module', static fn () => $yootheme('module', ['id' => $ids['module-custom'], 'data[params][class]' => 'mx']));
+        $renews('YOOtheme, the customizer', static fn () => $yootheme('customizer&templateStyle=' . $style, ['config[version]' => (string) json_decode(json_decode((string) value("SELECT params FROM #__template_styles WHERE id = $style"), true)['config'] ?? '{}', true)['version']]));
+        $flat = static function (array $values) use (&$flat): array {
+            $fields = [];
+            foreach ($values as $name => $value) {
+                if (is_array($value)) {
+                    $value = $flat(array_combine(array_map(static fn ($key): string => $name . '[' . $key . ']', array_keys($value)), $value));
+                    $fields += $value;
+                } else {
+                    $fields[$name] = $value;
+                }
+            }
+            return $fields;
+        };
+        $layout = array_reduce(['column', 'row', 'section', 'layout'], static fn ($child, $type) => ['type' => $type, 'children' => [$child]], ['type' => 'headline', 'props' => ['content' => 'MXTEMPLATE']]);
+        $renews('YOOtheme, a template', static fn () => $yootheme('builder/template', ['tpl[id]' => 'mxlab', 'tpl[name]' => 'mxlab', 'tpl[type]' => 'com_content.article'] + $flat(['tpl[layout]' => $layout])), 'MXTEMPLATE');
+        $renews('YOOtheme, its cache', static fn () => $yootheme('cache/clear'));
+        admin()->headers = [];
+        $keeps('YOOtheme, a stranger', static fn () => check('YOOtheme refuses a stranger', ($page = (new Browser())->post('/index.php?option=com_ajax&p=customizer', ['config[version]' => '1']))->code >= 400, (string) $page->code));
+    } finally {
+        admin()->headers = [];
+        sql("UPDATE #__modules SET published = 0 WHERE id IN ($modules) OR title LIKE 'MXMODULE%'");
+        sql("UPDATE #__content SET title = 'MXLAB mx-article v0', alias = 'mx-article', featured = 0 WHERE id = {$ids['article']}");
+        sql("UPDATE #__content SET title = 'MXLAB mx-page v0', publish_up = '2026-01-01 00:00:00' WHERE id = {$ids['page']}");
+        sql("UPDATE #__menu SET title = 'MXLAB mx-page' WHERE id = {$ids['menu-page']}");
     }
 };
 
@@ -211,7 +325,7 @@ $groups['accents'] = static function (): void {
             check("$case: saving keeps the alias", value("SELECT alias FROM #__content WHERE id = {$ids['article']}") === 'mx-acció-d’instal·lació');
             $page = visit($paths['article'], 'iphone');
             check("$case: the saved article is shown", $page->titles() === $title, $page->served());
-            check("$case: the other article stays stored", visit($paths['other'])->isStatic());
+            check("$case: the other article is renewed", !visit($paths['other'])->isStatic());
             check("$case: a missing page with accents is a 404", visit('/no-hi-%C3%A9s')->code === 404);
 
             purge();
@@ -251,7 +365,6 @@ $groups['yootheme'] = static function (): void {
                 $page = visit('/mx-blog/mx-article', $device);
                 check("save $time: $device sees it", str_contains($page->body, $text) && $page->isStatic() === $static, $page->served());
             }
-            check("save $time: the other article stays stored", visit('/mx-blog/mx-other')->isStatic());
         }
     } finally {
         admin()->headers = [];

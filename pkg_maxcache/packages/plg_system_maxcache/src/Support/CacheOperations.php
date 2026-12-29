@@ -37,7 +37,8 @@ final class CacheOperations
             );
 
             foreach ($iterator as $item) {
-                if (!$item->isFile() || $item->isLink() || $item->getFilename() === self::GENERATION_FILE) {
+                // Names with a dot are notes of the plugin or files being written.
+                if (!$item->isFile() || $item->isLink() || str_starts_with($item->getFilename(), '.')) {
                     continue;
                 }
 
