@@ -37,6 +37,8 @@ Known limits:
   [Cache Pages with Forms](#pages-with-forms) is on.
 - Requests with a query string are never stored; see
   [Runtime Safeguards](#runtime-safeguards).
+- In Apache mode, addresses with an encoded `%`, `?`, `#` or `/` in them are not stored:
+  Apache answers with an error when a rule points to such a file.
 - `/index.php` itself is always rendered by Joomla. On a site without URL rewriting it
   is the address of the home page; `/` is stored as usual.
 - Targeted purge covers the changed article and the menu items that link to it, in

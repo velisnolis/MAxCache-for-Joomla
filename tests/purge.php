@@ -69,10 +69,10 @@ function plugin(string $client, string $request = '/', array $params = []): arra
 }
 
 /** The artifact the writer creates for a public URL. */
-function store(string $path): string
+function store(string $path, string $mode = 'mod_maxcache'): string
 {
     $file = CachePathBuilder::build(['cache_root' => CACHE_ROOT, 'host' => 'example.test', 'request_path' => $path,
-        'scheme' => 'https', 'vary_language' => 1, 'language_sefs' => ['ca', 'es']]);
+        'scheme' => 'https', 'vary_language' => 1, 'language_sefs' => ['ca', 'es'], 'snippet_mode' => $mode]);
     DirectoryOperations::ensurePublicCache(\dirname($file));
     AtomicFileWriter::write($file, 'old');
 
@@ -83,7 +83,7 @@ function store(string $path): string
 function survivors(array $urls, string $context, array $item, array $params = []): array
 {
     CacheOperations::purge(CACHE_ROOT);
-    $files = array_combine($urls, array_map('store', $urls));
+    $files = array_combine($urls, array_map(static fn (string $url): string => store($url, $params['server_snippet_mode'] ?? 'mod_maxcache'), $urls));
     [$plugin] = plugin('administrator', '/administrator/index.php', $params);
     $plugin->onContentAfterSave(new AfterSaveEvent('onContentAfterSave', ['context' => $context, 'subject' => (object) $item]));
     clearstatcache();
@@ -123,6 +123,31 @@ Factory::$tables['#__menu'] = [];
 check('saving an article from the front end purges it too', ['/ca/bloc'],
     survivors(['/ca/bloc', '/ca/bloc/hola-mon'], 'com_content.form', $article));
 
+// Accented aliases: the browser encodes them, the administrator has them as text.
+Factory::$tables['#__menu'] = [['path' => 'què fem/d’instal·lacions', 'home' => 0]];
+foreach (['mod_maxcache', 'apache'] as $mode) {
+    check($mode . ': saving an article with accents purges its page', ['/ca/qu%C3%A8%20fem', '/ca/formaci%C3%B3-2'],
+        survivors(['/ca/qu%C3%A8%20fem', '/ca/qu%C3%A8%20fem/d%E2%80%99instal%C2%B7lacions', '/ca/bloc/formaci%C3%B3', '/ca/bloc/42-formaci%C3%B3.html', '/ca/formaci%C3%B3-2'],
+            'com_content.article', ['alias' => 'formació'] + $article, ['server_snippet_mode' => $mode]));
+    // The visit itself, as the plugin receives it.
+    CacheOperations::purge(CACHE_ROOT);
+    Factory::$tables['#__menu'] = [];
+    [$visitor, $app] = plugin('site', '/bloc/formaci%C3%B3', ['server_snippet_mode' => $mode]);
+    $visitor->onAfterRoute(new AfterRouteEvent('onAfterRoute', ['subject' => $app]));
+    $app->body = '<html>text</html>';
+    $visitor->onBeforeRespond(new BeforeRespondEvent('onBeforeRespond', ['subject' => $app]));
+    check($mode . ': a visit stores the page where the server looks for it', true,
+        is_file(CACHE_ROOT . '/example.test/bloc/' . ($mode === 'apache' ? 'formació' : 'formaci%c3%b3') . '/index-https.html'));
+    Factory::$tables['#__menu'] = [['path' => 'què fem/d’instal·lacions', 'home' => 0]];
+}
+
+// Changing the snippet mode must not leave a page that comes back later.
+CacheOperations::purge(CACHE_ROOT);
+$files = [store('/bloc/formaci%C3%B3', 'apache'), store('/bloc/formaci%C3%B3', 'mod_maxcache')];
+[$editor] = plugin('administrator');
+$editor->onContentAfterSave(new AfterSaveEvent('onContentAfterSave', ['context' => 'com_content.article', 'subject' => (object) (['alias' => 'formació'] + $article)]));
+check('a purge covers the names of both server modes', [false, false], array_map('is_file', $files));
+
 // Joomla would hand its stored copy of the old structured data to the next page.
 Factory::$cleanedCacheGroups = [];
 survivors([], 'com_content.article', $article);
@@ -137,12 +162,28 @@ foreach (['', '/index.php', '/sub/index.php', '/index.php/ca', '/contacte'] as $
     touch(CACHE_ROOT . '/example.test' . $path . '/index-https.html');
 }
 touch(CACHE_ROOT . '/example.test/index.php/index-mobile-https.html_gzip');
-check('updating deletes the stored copies of /index.php', 3, \Pkg_MaxcacheInstallerScript::deleteFrontControllerPages(CACHE_ROOT));
+check('updating deletes the stored copies of /index.php', 3, \Pkg_MaxcacheInstallerScript::deleteUnservedPages(CACHE_ROOT));
 check('updating keeps the other pages', [true, true, true, false], array_map(
     static fn (string $path): bool => is_file(CACHE_ROOT . '/example.test' . $path . '/index-https.html'),
     ['', '/index.php/ca', '/contacte', '/index.php']
 ));
-check('updating without a cache root deletes nothing', 0, \Pkg_MaxcacheInstallerScript::deleteFrontControllerPages(''));
+check('updating without a cache root deletes nothing', 0, \Pkg_MaxcacheInstallerScript::deleteUnservedPages(''));
+
+// Versions before 0.1.46 encoded names in a way no server looks for.
+CacheOperations::purge(CACHE_ROOT);
+$names = ['qu%C3%A8-fem', 'qu%C3%A8-fem/web', 'a%2Cb', 'a%27b', 'formaci%c3%b3', 'bon%20dia', 'què-fem', 'web', 'C3'];
+foreach ($names as $name) {
+    mkdir(CACHE_ROOT . '/example.test/' . $name, 0755, true);
+    touch(CACHE_ROOT . '/example.test/' . $name . '/index-https.html');
+}
+// A cache root shared with other content by mistake.
+touch(CACHE_ROOT . '/example.test/qu%C3%A8-fem/foto.jpg');
+check('updating deletes the pages stored under names of earlier versions', 4, \Pkg_MaxcacheInstallerScript::deleteUnservedPages(CACHE_ROOT));
+check('updating only deletes stored pages', true, is_file(CACHE_ROOT . '/example.test/qu%C3%A8-fem/foto.jpg'));
+unlink(CACHE_ROOT . '/example.test/qu%C3%A8-fem/foto.jpg');
+\Pkg_MaxcacheInstallerScript::deleteUnservedPages(CACHE_ROOT);
+check('updating leaves only names the server looks for', ['formaci%c3%b3', 'bon%20dia', 'què-fem', 'web', 'C3'],
+    array_values(array_filter($names, static fn (string $name): bool => is_dir(CACHE_ROOT . '/example.test/' . $name))));
 
 // Menu items.
 Factory::$tables['#__menu'] = [];

@@ -37,18 +37,23 @@ final class CachePathBuilder
             return null;
         }
 
+        if (($options['snippet_mode'] ?? 'mod_maxcache') === 'apache') {
+            $names = array_map(self::decodePathSegment(...), $segments);
+
+            if (\in_array(null, $names, true)) {
+                return null;
+            }
+        }
+
         $parts = [$root, self::sanitizePathSegment($host)];
         $languageSefs = self::normalizeLanguageSefs((array) ($options['language_sefs'] ?? []));
         $hasLanguagePrefix = self::requestHasLanguagePrefix($segments, $languageSefs);
 
         if ((int) ($options['vary_language'] ?? 1) === 1 && $hasLanguagePrefix) {
-            $parts[] = strtolower((string) $segments[0]);
-            array_shift($segments);
+            $names[0] = strtolower($names[0]);
         }
 
-        foreach ($segments as $segment) {
-            $parts[] = self::sanitizePathSegment((string) $segment);
-        }
+        array_push($parts, ...$names);
 
         $filename = 'index';
 
@@ -71,11 +76,31 @@ final class CachePathBuilder
         return implode('/', $parts) . '/' . $filename;
     }
 
+    /**
+     * The directory mod_maxcache looks for: the request as it came, with the percent codes
+     * in lower case. Only what browsers encode is encoded, so each page has one name; a
+     * request that spells it in another way goes to Joomla.
+     */
     public static function sanitizePathSegment(string $segment): string
     {
-        $segment = rawurlencode(rawurldecode(trim($segment)));
+        $segment = preg_replace_callback(
+            '~[^A-Za-z0-9\-._\~!$&\'()*+,;=:@\[\]|]~',
+            static fn (array $match): string => '%' . bin2hex($match[0]),
+            rawurldecode(trim($segment))
+        );
 
         return $segment === '' ? 'index' : $segment;
+    }
+
+    /**
+     * The directory the Apache snippet looks for: the decoded name. Null when Apache would
+     * answer with an error instead of the stored page.
+     */
+    public static function decodePathSegment(string $segment): ?string
+    {
+        $segment = rawurldecode(trim($segment));
+
+        return $segment === '' || preg_match('~[%?#/\x00-\x1f\x7f]~', $segment) === 1 ? null : $segment;
     }
 
     /**

@@ -24,7 +24,7 @@ final class Pkg_MaxcacheInstallerScript extends InstallerScript
     public function postflight(string $type, $parent): bool
     {
         $this->applyDetectedLanguageDefaults($type);
-        $this->removeFrontControllerPages($type);
+        $this->removeUnservedPages($type);
         $this->enableCompanionPlugins($type);
         $this->moveMaxcachePluginToLast();
         $this->invalidatePluginMetadataCache($type);
@@ -137,10 +137,9 @@ final class Pkg_MaxcacheInstallerScript extends InstallerScript
     }
 
     /**
-     * Versions before 0.1.45 stored the home page of /index.php, and the server gave it
-     * to visitors of every URL without a stored page.
+     * Pages of earlier versions that the server must not find or never looks for.
      */
-    private function removeFrontControllerPages(string $type): void
+    private function removeUnservedPages(string $type): void
     {
         if ($type !== 'update') {
             return;
@@ -157,16 +156,23 @@ final class Pkg_MaxcacheInstallerScript extends InstallerScript
                 ->where($db->quoteName('element') . ' = ' . $db->quote('maxcache')));
             $params = json_decode((string) $db->loadResult(), true);
 
-            self::deleteFrontControllerPages((string) ($params['cache_root'] ?? ''));
+            self::deleteUnservedPages((string) ($params['cache_root'] ?? ''));
         } catch (\Throwable $exception) {
             Factory::getApplication()->enqueueMessage(
-                'MAx Cache could not remove the stored copy of /index.php. Purge the whole cache: ' . $exception->getMessage(),
+                'MAx Cache could not remove the pages stored by an earlier version. Purge the whole cache: ' . $exception->getMessage(),
                 'warning'
             );
         }
     }
 
-    public static function deleteFrontControllerPages(string $cacheRoot): int
+    /**
+     * - The home page of /index.php, stored before 0.1.45: the server gave it to visitors of
+     *   every URL without a stored page. Pages below /index.php/ belong to sites without URL
+     *   rewriting and are correct.
+     * - Names with percent codes in upper case, or for signs that browsers do not encode,
+     *   stored before 0.1.46: no server looks for them, and purges no longer cover them.
+     */
+    public static function deleteUnservedPages(string $cacheRoot): int
     {
         $deleted = 0;
 
@@ -174,20 +180,31 @@ final class Pkg_MaxcacheInstallerScript extends InstallerScript
             return $deleted;
         }
 
-        $files = new \RecursiveIteratorIterator(
+        $items = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($cacheRoot, \FilesystemIterator::SKIP_DOTS),
-            \RecursiveIteratorIterator::LEAVES_ONLY,
+            \RecursiveIteratorIterator::CHILD_FIRST,
             \RecursiveIteratorIterator::CATCH_GET_CHILD
         );
 
-        foreach ($files as $file) {
-            // Pages below /index.php/ belong to sites without URL rewriting and are correct.
-            if (preg_match('#/index\.php/index[^/]*\.html(?:_gzip)?$#', $file->getPathname()) !== 1) {
+        foreach ($items as $item) {
+            $path = $item->getPathname();
+            $oldName = preg_match('/%(?:[0-9][A-F]|[A-F][0-9A-F]|2[146-9]|40)/', substr($path, \strlen($cacheRoot))) === 1;
+
+            if ($item->isDir() && !$item->isLink()) {
+                if ($oldName) {
+                    @rmdir($path);
+                }
+
                 continue;
             }
 
-            if (!@unlink($file->getPathname()) && is_file($file->getPathname())) {
-                throw new \RuntimeException('Could not delete ' . $file->getPathname());
+            if (preg_match('#/index[^/]*\.html(?:_gzip)?$#', $path) !== 1
+                || (!$oldName && basename(\dirname($path)) !== 'index.php')) {
+                continue;
+            }
+
+            if (!@unlink($path) && is_file($path)) {
+                throw new \RuntimeException('Could not delete ' . $path);
             }
 
             $deleted++;

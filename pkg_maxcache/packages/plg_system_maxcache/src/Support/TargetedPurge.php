@@ -34,10 +34,10 @@ final class TargetedPurge
         $endings = [];
 
         foreach ($paths as $path) {
-            $path = self::storedPath((string) $path);
-
-            if ($path !== '') {
-                array_push($endings, $path, $path . '.html');
+            foreach (self::storedPaths((string) $path) as $stored) {
+                if ($stored !== '') {
+                    array_push($endings, $stored, $stored . '.html');
+                }
             }
         }
 
@@ -57,8 +57,8 @@ final class TargetedPurge
                 }
             }
 
-            foreach ($homePaths as $path) {
-                $directory = $hostDirectory . self::storedPath($path);
+            foreach (array_merge(...array_map(self::storedPaths(...), array_values($homePaths))) as $path) {
+                $directory = $hostDirectory . $path;
 
                 foreach (is_dir($directory) ? scandir($directory) : [] as $name) {
                     if (is_file($directory . '/' . $name)) {
@@ -71,14 +71,25 @@ final class TargetedPurge
         DirectoryOperations::discard($root, $stale);
     }
 
-    /** "/company/about" as the writer stores it, or "" for the root path. */
-    private static function storedPath(string $path): string
+    /**
+     * "/company/about" as the writer stores it in each server mode, or "" for the root path.
+     * Both are purged: pages stored before the mode changed would come back with it.
+     *
+     * @return string[]
+     */
+    private static function storedPaths(string $path): array
     {
         $segments = array_filter(explode('/', $path), static fn (string $segment): bool => trim($segment) !== '');
+        $names = [array_map(CachePathBuilder::sanitizePathSegment(...), $segments)];
+        $decoded = array_map(CachePathBuilder::decodePathSegment(...), $segments);
 
-        return implode('', array_map(
-            static fn (string $segment): string => '/' . CachePathBuilder::sanitizePathSegment($segment),
-            $segments
-        ));
+        if (!\in_array(null, $decoded, true)) {
+            $names[] = $decoded;
+        }
+
+        return array_values(array_unique(array_map(
+            static fn (array $names): string => $names === [] ? '' : '/' . implode('/', $names),
+            $names
+        )));
     }
 }

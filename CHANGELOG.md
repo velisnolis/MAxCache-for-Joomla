@@ -3,6 +3,20 @@
 Release notes for MAxCache for Joomla, newest first. Each version is published as a
 GitHub release with the installable ZIP.
 
+## 0.1.46
+
+- **Pages with accents or other encoded characters in their address are served
+  statically.** They were stored, but under a name the server does not look for, so
+  Joomla rendered every visit: `mod_maxcache` keeps the percent codes in lower case and
+  the Apache snippet uses the decoded name, while the plugin wrote them in upper case.
+  Addresses with only letters without accents, digits and hyphens do not change.
+- Targeted purge finds those pages too, whichever server mode stored them.
+- The update deletes the pages stored under the old names. They are stored again when
+  somebody visits them.
+
+No snippet reapply or purge is needed when updating from 0.1.45. From an earlier
+version, follow the notes of 0.1.45 as well.
+
 ## 0.1.45
 
 - **Computers no longer get the home page at other URLs.** A visit to `/index.php`

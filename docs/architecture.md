@@ -74,6 +74,16 @@ Build a deterministic path instead of a Joomla hash:
 
 `{cache_root}/{HTTP_HOST}/{language-prefix}/{normalized-sef-path}/index{mobile_suffix}{ssl_suffix}.html`
 
+The server builds the same path from the request and only finds an exact match, so
+`CachePathBuilder` names each segment the way the active snippet mode does:
+
+| Request | `mod_maxcache` | Apache snippet |
+|---|---|---|
+| `/qu%C3%A8-fem` | `qu%c3%a8-fem` | `què-fem` |
+| `/a,b` | `a,b` | `a,b` |
+| `/a%2Cb` | `a%2cb`, never written: the page is stored as `a,b` | `a,b` |
+| `/a%3Fb` | `a%3fb` | not stored |
+
 Examples:
 
 - `/var/cache/joomla-maxcache/www.boiraesdeveniments.com/ca/index.html`
