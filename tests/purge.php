@@ -60,6 +60,7 @@ function check(string $label, mixed $expected, mixed $actual): void
 function plugin(string $client, string $request = '/', array $params = [], array $input = [], ?Identity $user = null): array
 {
     Uri::$request = $request;
+    $_SERVER['REQUEST_TIME'] = time();
     $app = new Application($client, new Input($input, $request), $user ?? new Identity());
     Factory::$application = $app;
     $plugin = new Maxcache(['params' => $params + ['cache_root' => CACHE_ROOT, 'site_hosts' => 'example.test', 'debug_headers' => 1]]);
@@ -229,6 +230,18 @@ dispatch($visitor, new Event('onAfterInitialise'));
 $visitor->onAfterRoute(new AfterRouteEvent('onAfterRoute', ['subject' => $app]));
 check('the visit that purges can store its page', 'eligible', array_column($app->headers, 'value', 'name')['X-MAxCache-State'] ?? null);
 check('the visit that purges notes the next date before its page is rendered', $note((string) gmmktime(10, 0, 0, 1, 1, 2098)), (string) @file_get_contents($next));
+// On a new site the first page creates the cache root. A date that comes while it is rendered counts.
+CacheOperations::remove(CACHE_ROOT, '/nowhere');
+[$visitor, $app] = plugin('site', '/contacte');
+$started = $_SERVER['REQUEST_TIME'] -= 5;
+Factory::$conditions = [];
+dispatch($visitor, new Event('onAfterInitialise'));
+$visitor->onAfterRoute(new AfterRouteEvent('onAfterRoute', ['subject' => $app]));
+$app->body = '<html>text</html>';
+$visitor->onBeforeRespond(new BeforeRespondEvent('onBeforeRespond', ['subject' => $app]));
+check('the first page of a new cache root is stored with the next date', [true, ' ' . gmmktime(10, 0, 0, 1, 1, 2098)],
+    [is_file(CACHE_ROOT . '/example.test/contacte/index-https.html'), (string) @file_get_contents($next)]);
+check('dates count from the start of the request', true, \in_array('publish_up >= ' . gmdate('Y-m-d H:i:s', $started), Factory::$conditions, true));
 CacheOperations::purge(CACHE_ROOT);
 Factory::$tables = null;
 check('without a database the visit goes on', [false, false], [$visit(), is_file($next)]);

@@ -42,7 +42,7 @@ final class ScheduledChanges
 
         if ($next !== null && $writtenIn === $generation) {
             // Joomla still shows what ends in this very second.
-            return $next !== '' && time() > (int) $next;
+            return $next !== '' && self::now() > (int) $next;
         }
 
         if (is_dir($root) && is_writable($root) && CacheOperations::isSafeRoot($root, JPATH_ROOT)) {
@@ -56,7 +56,7 @@ final class ScheduledChanges
     {
         /** @var DatabaseInterface $db */
         $db = Factory::getContainer()->get(DatabaseInterface::class);
-        $now = $db->quote(gmdate('Y-m-d H:i:s'));
+        $now = $db->quote(gmdate('Y-m-d H:i:s', self::now()));
         $dates = [];
 
         foreach (self::TABLES as $table => [$state, $start, $end]) {
@@ -78,5 +78,11 @@ final class ScheduledChanges
         $dates = array_filter($dates);
 
         return $dates === [] ? null : (int) strtotime(min($dates) . ' UTC');
+    }
+
+    /** The start of the request: a date that comes while the page is rendered is still to come. */
+    private static function now(): int
+    {
+        return (int) ($_SERVER['REQUEST_TIME'] ?? time());
     }
 }

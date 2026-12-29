@@ -136,7 +136,7 @@ purging an empty tree takes about a millisecond.
 reaches Joomla after a purge writes the next date in `.next-change`, in the cache root, with
 the generation of the cache: a date from another generation is looked up again. A page is
 only rendered to be stored once that date is written, so a date that comes before the next
-request is not lost. The first request after that date purges. It waits until the second is
+request is not lost; the first page of a new cache root writes it before being stored. The first request after that date purges. It waits until the second is
 over, because Joomla still shows what ends in it. This runs in `onAfterInitialise`: Joomla
 does not reach `onAfterRoute` when the address does not exist.
 

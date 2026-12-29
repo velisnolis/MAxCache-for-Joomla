@@ -280,6 +280,9 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
             return;
         }
 
+        // The first page of a new cache root has just created it: the date could not be noted before.
+        $this->isScheduledChangeDue();
+
         // The content was read before the purge: storing it would bring the old page back.
         if (CacheOperations::generation((string) $this->params->get('cache_root', '/var/cache/joomla-maxcache')) !== $this->purgeGeneration) {
             $this->emitDebugHeaders('purged-meanwhile');
