@@ -39,7 +39,8 @@ function stop(string $message): never
 
 function run(string $command): void
 {
-    exec('set -o pipefail; { ' . $command . '; } 2>&1', $output, $code);
+    // exec() uses sh, which may not have pipefail.
+    exec('bash -c ' . escapeshellarg('set -o pipefail; { ' . $command . '; } 2>&1'), $output, $code);
     if ($code !== 0) {
         throw new RuntimeException($command . ': ' . implode("\n", $output));
     }
