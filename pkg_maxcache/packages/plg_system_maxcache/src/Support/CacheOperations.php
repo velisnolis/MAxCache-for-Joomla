@@ -145,6 +145,22 @@ final class CacheOperations
     }
 
     /**
+     * Purges the root and deletes it too, once nothing is going to be stored any more.
+     *
+     * @throws \RuntimeException when something is left in it
+     */
+    public static function remove(string $path, string $siteRoot): void
+    {
+        $root = self::purge($path, $siteRoot)['root'];
+
+        @unlink($root . '/' . self::GENERATION_FILE);
+
+        if (!@rmdir($root) && is_dir($root)) {
+            throw new \RuntimeException('That folder could not be deleted.');
+        }
+    }
+
+    /**
      * Identifies the last purge. A page rendered before it must not be stored after it:
      * it may hold the content that the purge was removing, and stored pages do not expire.
      */
@@ -195,7 +211,8 @@ final class CacheOperations
         if ($siteRoot !== null && $siteRoot !== '') {
             $resolvedSiteRoot = realpath($siteRoot);
 
-            if ($resolvedSiteRoot !== false && $candidate === rtrim($resolvedSiteRoot, '/')) {
+            // Neither the site nor a folder that contains it.
+            if ($resolvedSiteRoot !== false && str_starts_with(rtrim($resolvedSiteRoot, '/') . '/', $candidate . '/')) {
                 return false;
             }
         }

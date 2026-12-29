@@ -20,6 +20,7 @@ use Joomla\CMS\Plugin\CMSPlugin;
 use Joomla\CMS\Router\Route;
 use Joomla\CMS\Router\SiteRouter;
 use Joomla\CMS\Session\Session;
+use Joomla\CMS\Table\Extension as ExtensionTable;
 use Joomla\CMS\Uri\Uri;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Event\DispatcherAwareInterface;
@@ -87,6 +88,8 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
             'onContentAfterDelete' => 'onContentAfterDelete',
             'onExtensionAfterSave' => 'onExtensionAfterSave',
             'onMaxcachePurgeAll' => 'onMaxcachePurgeAll',
+            'onTableAfterStore' => 'onExtensionTableChange',
+            'onTableAfterPublish' => 'onExtensionTableChange',
         ];
     }
 
@@ -210,6 +213,12 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
 
         if (!$deferFormTokens && ResponseSafety::containsJoomlaFormToken($body)) {
             $this->rejectResponse('csrf-token-in-response');
+            return;
+        }
+
+        // A page stored now would be served for good.
+        if ($this->isDisabled()) {
+            $this->emitDebugHeaders('disabled');
             return;
         }
 
@@ -466,6 +475,56 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
         }
 
         $event->setArgument('result', $result);
+    }
+
+    /**
+     * Every way of disabling the plugin in Joomla ends in the extensions table: its form, the list
+     * of plugins, the extension manager and the console. The server would go on answering with the
+     * stored pages, and nobody would renew them.
+     */
+    public function onExtensionTableChange(Event $event): void
+    {
+        if (!$event->getArgument('subject') instanceof ExtensionTable || !$this->isDisabled()) {
+            return;
+        }
+
+        $root = (string) $this->params->get('cache_root', '/var/cache/joomla-maxcache');
+
+        try {
+            CacheOperations::purge($root, JPATH_ROOT);
+        } catch (\Throwable $exception) {
+            $this->getApplication()->enqueueMessage(
+                'MAx Cache is disabled, but visitors may still get its stored pages. Delete the pages that MAx Cache stored in '
+                    . $root . '. ' . $exception->getMessage(),
+                'error'
+            );
+
+            return;
+        }
+
+        $this->getApplication()->enqueueMessage(
+            'MAx Cache is disabled and its stored pages are deleted. The server rules stay for when you enable it again.',
+            'message'
+        );
+    }
+
+    /** Joomla may keep running the plugin after disabling it, while its list of plugins is cached. */
+    private function isDisabled(): bool
+    {
+        try {
+            /** @var DatabaseInterface $db */
+            $db = Factory::getContainer()->get(DatabaseInterface::class);
+            $db->setQuery($db->getQuery(true)
+                ->select($db->quoteName('enabled'))
+                ->from($db->quoteName('#__extensions'))
+                ->where($db->quoteName('type') . ' = ' . $db->quote('plugin'))
+                ->where($db->quoteName('folder') . ' = ' . $db->quote('system'))
+                ->where($db->quoteName('element') . ' = ' . $db->quote('maxcache')));
+
+            return (int) $db->loadResult() !== 1;
+        } catch (\Throwable $exception) {
+            return true;
+        }
     }
 
     private static function purgeContext(string $context): ?string

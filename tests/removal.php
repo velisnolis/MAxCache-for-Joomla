@@ -1,0 +1,208 @@
+<?php
+
+declare(strict_types=1);
+
+// Disabling and uninstalling: the server answers with the stored pages without asking
+// Joomla, so none may be left behind once nobody renews them.
+
+require_once __DIR__ . '/fixtures/joomla-runtime.php';
+
+use Joomla\CMS\Event\Application\AfterRouteEvent;
+use Joomla\CMS\Event\Application\BeforeRespondEvent;
+use Joomla\CMS\Factory;
+use Joomla\CMS\Table\Content;
+use Joomla\CMS\Table\Extension;
+use Joomla\CMS\Uri\Uri;
+use Joomla\Event\Event;
+use MaxcacheTests\Application;
+use MaxcacheTests\Identity;
+use MaxcacheTests\Input;
+use Vendor\Plugin\System\Maxcache\Extension\Maxcache;
+use Vendor\Plugin\System\Maxcache\Support\AtomicFileWriter;
+use Vendor\Plugin\System\Maxcache\Support\DirectoryOperations;
+use Vendor\Plugin\System\Maxcache\Support\HtaccessManager;
+
+define('_JEXEC', 1);
+define('JPATH_ROOT', sys_get_temp_dir() . '/maxcache-removal-' . bin2hex(random_bytes(8)) . '/site');
+define('JPATH_ADMINISTRATOR', JPATH_ROOT . '/administrator');
+define('JPATH_CACHE', JPATH_ROOT . '/administrator/cache');
+const CACHE_ROOT = JPATH_ROOT . '/maxcache';
+const PAGE = CACHE_ROOT . '/example.test/contacte/index-https.html';
+const HTACCESS = JPATH_ROOT . '/.htaccess';
+mkdir(JPATH_CACHE, 0700, true);
+register_shutdown_function(static fn () => DirectoryOperations::delete(\dirname(JPATH_ROOT)));
+
+spl_autoload_register(static function (string $class): void {
+    $prefix = 'Vendor\\Plugin\\System\\Maxcache\\';
+    if (str_starts_with($class, $prefix)) {
+        require __DIR__ . '/../pkg_maxcache/packages/plg_system_maxcache/src/'
+            . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
+    }
+});
+eval('namespace Joomla\\CMS\\Installer; class InstallerScript {}');
+require __DIR__ . '/../pkg_maxcache/script.php';
+
+$failures = [];
+$assertions = 0;
+
+function check(string $label, mixed $expected, mixed $actual): void
+{
+    global $failures, $assertions;
+    ++$assertions;
+    if ($expected !== $actual) {
+        $failures[] = $label . ': expected ' . var_export($expected, true) . ', got ' . var_export($actual, true);
+    }
+}
+
+/** The plugin as Joomla loaded it when the request started, still enabled. */
+function plugin(string $client, array $params = []): array
+{
+    Uri::$request = '/contacte';
+    $app = new Application($client, new Input([], '/contacte'), new Identity());
+    Factory::$application = $app;
+    $plugin = new Maxcache(['params' => $params + ['cache_root' => CACHE_ROOT, 'site_hosts' => 'example.test', 'debug_headers' => 1]]);
+    $plugin->setApplication($app);
+    $plugin->setDispatcher(new class {
+        public function dispatch(string $name, object $event): object { return $event; }
+    });
+
+    return [$plugin, $app];
+}
+
+function storedPage(): void
+{
+    DirectoryOperations::ensurePublicCache(\dirname(PAGE));
+    AtomicFileWriter::write(PAGE, 'stored');
+}
+
+/** The row of the plugin after the change. */
+function inDatabase(int $enabled, array $params = ['cache_root' => CACHE_ROOT]): void
+{
+    Factory::$tables = ['#__extensions' => [['enabled' => $enabled, 'params' => json_encode($params)]]];
+}
+
+/** @return array{bool, ?string, bool} Whether the page is still served, the type of the message shown, and whether it names the folder. */
+function tableEvent(string $name, object $table, int $enabled, array $params = []): array
+{
+    storedPage();
+    inDatabase($enabled);
+    [$plugin, $app] = plugin('administrator', $params);
+    $method = Maxcache::getSubscribedEvents()[$name] ?? null;
+    if ($method !== null) {
+        $plugin->{$method}(new Event($name, ['subject' => $table]));
+    }
+    clearstatcache();
+
+    return [is_file(PAGE), $app->messages[0][1] ?? null, str_contains($app->messages[0][0] ?? '', 'pages that MAx Cache stored in ' . JPATH_ROOT)];
+}
+
+// The plugin form, the extension manager and the console store the row; the list of plugins publishes it.
+foreach (['onTableAfterStore', 'onTableAfterPublish'] as $name) {
+    check($name . ': disabling the plugin deletes the stored pages', [false, 'message', false], tableEvent($name, new Extension(), 0));
+    check($name . ': other changes of extensions keep them', [true, null, false], tableEvent($name, new Extension(), 1));
+    check($name . ': other tables are not looked at', [true, null, false], tableEvent($name, new Content(), 0));
+}
+
+check('disabling with an unsafe cache root says that the pages may still be there, and where', [true, 'error', true],
+    tableEvent('onTableAfterStore', new Extension(), 0, ['cache_root' => JPATH_ROOT]));
+
+// Joomla can keep running a disabled plugin while its list of plugins is cached.
+foreach ([1 => true, 0 => false] as $enabled => $stored) {
+    DirectoryOperations::delete(CACHE_ROOT);
+    mkdir(CACHE_ROOT);
+    inDatabase($enabled);
+    [$visitor, $app] = plugin('site');
+    $visitor->onAfterRoute(new AfterRouteEvent('onAfterRoute', ['subject' => $app]));
+    $visitor->onBeforeRespond(new BeforeRespondEvent('onBeforeRespond', ['subject' => $app]));
+    check('a visit stores its page only while the plugin is enabled: ' . $enabled, $stored, is_file(PAGE));
+}
+
+/** @return array{bool, array} The result of the script and the messages shown. */
+function uninstall(array $params = ['cache_root' => CACHE_ROOT]): array
+{
+    inDatabase(1, $params);
+    Factory::$executed = [];
+    [, $app] = plugin('administrator');
+    $result = (new \Pkg_MaxcacheInstallerScript())->uninstall(null);
+    clearstatcache();
+
+    return [$result, $app->messages];
+}
+
+$snippet = "<IfModule maxcache_module>\n    MaxCache On\n</IfModule>";
+$rules = "# mine\n\n\n\nRewriteEngine On\n";
+
+storedPage();
+file_put_contents(HTACCESS, $rules);
+HtaccessManager::applySnippet($snippet);
+check('the block was applied', true, str_contains(file_get_contents(HTACCESS), HtaccessManager::BEGIN_MARKER));
+check('uninstalling reports nothing to finish by hand', [true, []], uninstall());
+check('uninstalling gives back the same .htaccess', $rules, file_get_contents(HTACCESS));
+check('uninstalling deletes the stored pages and their folder', false, file_exists(CACHE_ROOT));
+check('uninstalling disables the plugin first, so that no visit stores a page', ['#__extensions'], Factory::$executed);
+
+$block = HtaccessManager::buildManagedBlock($snippet);
+foreach ([
+    'at the start' => [$block . "\n\n# after\n", "# after\n"],
+    'in the middle' => ["# before\n\n" . $block . "\n\n# after\n", "# before\n\n# after\n"],
+    'twice' => ["# before\n" . $block . "\n" . $block . "\n", "# before\n"],
+    'with Windows line endings' => ["# before\r\n\r\n" . str_replace("\n", "\r\n", $block) . "\r\n", "# before\r\n"],
+    'absent' => [$rules, $rules],
+] as $case => [$before, $after]) {
+    file_put_contents(HTACCESS, $before);
+    check('uninstalling with the block ' . $case, [[true, []], $after], [uninstall(), file_get_contents(HTACCESS)]);
+}
+
+unlink(HTACCESS);
+check('uninstalling without .htaccess', [true, []], uninstall());
+check('uninstalling does not create one', false, file_exists(HTACCESS));
+
+// Joomla goes on with the uninstall whatever happens here: say what is left.
+storedPage();
+file_put_contents(HTACCESS, $rules . "\n" . $block . "\n");
+$backups = JPATH_CACHE . '/maxcache-backups';
+DirectoryOperations::delete($backups);
+file_put_contents($backups, 'not a directory');
+[$result, $messages] = uninstall();
+unlink($backups);
+check('a block that cannot be removed is reported', [true, ['warning']], [$result, array_column($messages, 1)]);
+check('the message names the lines to delete', true, str_contains($messages[0][0] ?? '', HtaccessManager::BEGIN_MARKER));
+check('the pages are deleted anyway', false, file_exists(PAGE));
+
+// The purge only takes the pages out of the public folders: here they cannot be deleted afterwards.
+if (\function_exists('posix_geteuid') && posix_geteuid() !== 0) {
+    storedPage();
+    file_put_contents(HTACCESS, $rules);
+    chmod(\dirname(PAGE), 0500);
+    [$result, $messages] = uninstall();
+    check('pages that cannot be deleted are reported', [true, ['warning'], true],
+        [$result, array_column($messages, 1), str_contains($messages[0][0] ?? '', CACHE_ROOT)]);
+    foreach (DirectoryOperations::listDirectories(CACHE_ROOT) as $directory) {
+        chmod($directory, 0700);
+    }
+}
+
+// A mistaken cache root must not take the site with it, neither here nor by hand.
+foreach (['the site' => JPATH_ROOT, 'a folder above the site' => \dirname(JPATH_ROOT)] as $case => $root) {
+    file_put_contents(HTACCESS, $rules);
+    [$result, $messages] = uninstall(['cache_root' => $root]);
+    check('uninstalling refuses to delete ' . $case, [true, ['warning'], true], [$result, array_column($messages, 1), is_file(HTACCESS)]);
+    check('the message does not ask to empty ' . $case, [true, false],
+        [str_contains($messages[0][0] ?? '', 'pages that MAx Cache stored in ' . $root), str_contains($messages[0][0] ?? '', 'contents')]);
+}
+
+// Sites that disabled an earlier version keep serving its pages until they are deleted.
+foreach ([0 => false, 1 => true] as $enabled => $kept) {
+    storedPage();
+    inDatabase($enabled);
+    plugin('administrator');
+    (new \Pkg_MaxcacheInstallerScript())->postflight('update', null);
+    clearstatcache();
+    check('updating keeps the stored pages only if the plugin is enabled: ' . $enabled, $kept, is_file(PAGE));
+}
+
+echo 'Removal tests: ' . $assertions . " assertions\n";
+if ($failures !== []) {
+    fwrite(STDERR, implode("\n", $failures) . "\n");
+    exit(1);
+}

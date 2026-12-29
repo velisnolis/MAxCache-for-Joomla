@@ -13,8 +13,10 @@ use Joomla\CMS\Event\Model\AfterSaveEvent;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Uri\Uri;
 use MaxcacheTests\Application;
+use MaxcacheTests\Database;
 use MaxcacheTests\Identity;
 use MaxcacheTests\Input;
+use Vendor\Plugin\Console\Maxcache\Support\MaxcacheState;
 use Vendor\Plugin\System\Maxcache\Extension\Maxcache;
 use Vendor\Plugin\System\Maxcache\Support\AtomicFileWriter;
 use Vendor\Plugin\System\Maxcache\Support\CacheOperations;
@@ -96,7 +98,7 @@ $languages = [['sef' => 'ca'], ['sef' => 'es']];
 $article = ['id' => 42, 'catid' => 3, 'alias' => 'hola-mon', 'language' => '*'];
 
 // Single language, SEF paths with and without ids, and the .html suffix.
-Factory::$tables = ['#__languages' => [['sef' => 'ca']], '#__menu' => []];
+Factory::$tables = ['#__languages' => [['sef' => 'ca']], '#__menu' => [], '#__extensions' => [['enabled' => 1]]];
 check('saving an article purges it wherever its category is published', ['/', '/noticies', '/noticies/hola-mon-2'],
     survivors(['/', '/noticies', '/noticies/hola-mon', '/noticies/42-hola-mon', '/noticies/hola-mon.html',
         '/index.php/noticies/hola-mon', '/noticies/hola-mon-2'], 'com_content.article', $article));
@@ -194,6 +196,19 @@ check('saving a home menu item purges everything', [],
     survivors(['/', '/ca', '/ca/contacte'], 'com_menus.item', ['id' => 1, 'path' => 'inici', 'alias' => 'inici', 'home' => 1]));
 check('other content types purge nothing', ['/ca'],
     survivors(['/ca'], 'com_users.user', ['id' => 1, 'alias' => 'ca']));
+
+// maxcache:warm looks for the file that a visit stores.
+foreach (['MaxcacheState', 'WarmPlanner'] as $class) {
+    require_once __DIR__ . '/../pkg_maxcache/packages/plg_console_maxcache/src/Support/' . $class . '.php';
+}
+foreach (['mod_maxcache', 'apache'] as $mode) {
+    $tables = Factory::$tables;
+    Factory::$tables = ['#__languages' => [['sef' => 'ca'], ['sef' => 'es']], '#__extensions' => [['enabled' => 1,
+        'params' => json_encode(['cache_root' => CACHE_ROOT, 'vary_language' => 1, 'server_snippet_mode' => $mode])]]];
+    check('the console finds the stored page of an address with accents: ' . $mode, store('/ca/formaci%C3%B3', $mode),
+        (new MaxcacheState(new Database()))->artifactPath('https://example.test/ca/formaci%C3%B3'));
+    Factory::$tables = $tables;
+}
 
 // A failing purge must not turn a saved article into an error page.
 if (\function_exists('posix_geteuid') && posix_geteuid() !== 0) {

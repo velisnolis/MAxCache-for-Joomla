@@ -125,6 +125,17 @@ deleted. Each purge also renews `.generation` in the cache root. A request reads
 before Joomla loads the content and again before writing, and does not store the page
 if it changed.
 
+7. Disabling and uninstalling
+Stored pages do not expire, so none may outlive the plugin. Every way of disabling it in
+Joomla ends in `Table\Extension`, whose `onTableAfterStore` and `onTableAfterPublish`
+events reach the plugin after the change: it reads its row and purges everything if it is
+disabled. Before writing a page it reads the row again, because Joomla may run a disabled
+plugin while its list of plugins is cached.
+
+The package script disables the plugin first and then calls `Uninstaller`, which removes the
+cache folder, the block of `.htaccess` and the Admin Tools settings. Each step is
+independent, and a failure becomes a message with what to delete by hand.
+
 ## Server role split
 
 Joomla plugin responsibilities:

@@ -197,17 +197,18 @@ final class HtaccessManager
         return $backupPath;
     }
 
+    /** Returns the contents as they were before the block was applied, or null without a block. */
     public static function removeManagedBlockFromContents(string $contents): ?string
     {
-        $block = self::getManagedBlock($contents);
+        $block = preg_quote(self::BEGIN_MARKER, '/') . '.*?' . preg_quote(self::END_MARKER, '/');
+        $updated = preg_replace(
+            '/\A' . $block . '(?:\r?\n)*|(?:\r?\n){0,2}' . $block . '/s',
+            '',
+            $contents,
+            -1,
+            $count
+        );
 
-        if ($block === null) {
-            return null;
-        }
-
-        $updated = str_replace($block, '', $contents);
-        $updated = preg_replace("/\n{3,}/", "\n\n", (string) $updated);
-
-        return rtrim((string) $updated) . "\n";
+        return $count > 0 ? (string) $updated : null;
     }
 }

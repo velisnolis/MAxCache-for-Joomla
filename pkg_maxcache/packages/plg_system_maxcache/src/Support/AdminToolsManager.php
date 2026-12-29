@@ -90,6 +90,10 @@ final class AdminToolsManager
             throw new \RuntimeException('Could not read the current Admin Tools .htaccess footer.');
         }
 
+        if (!Factory::getApplication()->isClient('administrator')) {
+            throw new \RuntimeException('Apply Admin Tools server rules from the Joomla administrator.');
+        }
+
         $managedBlock = HtaccessManager::buildManagedBlock($snippet);
         $existingBlock = HtaccessManager::getManagedBlock($currentFooter);
 
@@ -138,73 +142,42 @@ final class AdminToolsManager
         ];
     }
 
-    public static function removeManagedBlock(string $cacheRoot = ''): array
+    /**
+     * Takes the block and the exception of the cache folder out of the saved settings, so that the
+     * next .htaccess built by Admin Tools has neither. It does not build it now: that would lose the
+     * rules somebody added to the file by hand.
+     */
+    public static function forgetSnippet(string $cacheRoot): void
     {
         if (!self::isAvailable()) {
-            return [
-                'removed' => false,
-                'backup_path' => null,
-                'footer_backup_path' => null,
-                'exceptiondirs_backup_path' => null,
-            ];
+            return;
         }
 
-        $currentFooter = self::getCurrentFooter();
+        $footer = self::getCurrentFooter();
 
-        if ($currentFooter === null) {
-            return [
-                'removed' => false,
-                'backup_path' => null,
-                'footer_backup_path' => null,
-                'exceptiondirs_backup_path' => null,
-            ];
+        if ($footer === null) {
+            throw new \RuntimeException('Could not read the current Admin Tools .htaccess footer.');
         }
 
-        $updatedFooter = HtaccessManager::removeManagedBlockFromContents($currentFooter);
+        $updated = HtaccessManager::removeManagedBlockFromContents($footer);
 
-        if ($updatedFooter === null) {
-            $footerBackup = null;
-        } else {
-            $footerBackup = self::buildFooterBackupPath();
-            self::writeBackup($footerBackup, $currentFooter);
-        }
-
-        $exceptionDirsBackup = self::buildExceptionDirsBackupPath();
-        self::writeBackup($exceptionDirsBackup, json_encode(self::getCurrentExceptionDirs(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
-
-        $htaccessBackup = null;
-        $htaccessPath = HtaccessManager::getHtaccessPath();
-
-        if (is_file($htaccessPath)) {
-            $htaccessBackup = HtaccessManager::buildBackupPath() . '.' . bin2hex(random_bytes(4));
-            self::writeBackup($htaccessBackup, self::readHtaccessForBackup($htaccessPath));
-        }
-
-        if ($updatedFooter !== null) {
+        if ($updated !== null) {
+            self::writeBackup(self::buildFooterBackupPath(), $footer);
             self::runCommand('set', [
                 '--key' => self::OPTION_KEY,
-                '--value' => $updatedFooter,
+                // Admin Tools refuses to save an empty value.
+                '--value' => $updated === '' ? "\n" : $updated,
             ]);
         }
 
-        self::removePublicCachePathException($cacheRoot);
+        $publicPath = ltrim((string) CachePathHelper::buildPublicPath($cacheRoot), '/');
 
-        self::runCommand('make');
-
-        $remainingFooter = self::getCurrentFooter();
-
-        if ($remainingFooter === null
-            || HtaccessManager::getManagedBlock($remainingFooter) !== null
-            || HtaccessManager::getManagedBlock(HtaccessManager::readCurrentContents()) !== null) {
-            throw new \RuntimeException('The MAx Cache block is still present after the Admin Tools rebuild.');
+        if (\in_array($publicPath, self::getCurrentExceptionDirs(), true)) {
+            self::runCommand('set', [
+                '--key' => self::EXCEPTION_DIRS_KEY,
+                '--remove' => $publicPath,
+            ]);
         }
-
-        return [
-            'removed' => true,
-            'backup_path' => $htaccessBackup,
-            'footer_backup_path' => $footerBackup,
-            'exceptiondirs_backup_path' => $exceptionDirsBackup,
-        ];
     }
 
     private static function getCurrentFooter(): ?string
@@ -308,35 +281,15 @@ final class AdminToolsManager
         ]);
     }
 
-    private static function removePublicCachePathException(string $cacheRoot): void
-    {
-        $publicPath = CachePathHelper::buildPublicPath($cacheRoot);
-
-        if ($publicPath === null) {
-            return;
-        }
-
-        self::runCommand('set', [
-            '--key' => self::EXCEPTION_DIRS_KEY,
-            '--remove' => ltrim($publicPath, '/'),
-        ]);
-    }
-
     /**
-     * Use Admin Tools' own validated commands in the current administrator
+     * Use Admin Tools' own validated commands in the current
      * application. This preserves its authorised save/write call chain without
      * booting a separate CLI application where HTML-only plugins can crash.
      * Output stays buffered; none of the command output enters the HTML page.
      */
     private static function runCommand(string $operation, array $options = []): void
     {
-        $app = Factory::getApplication();
-
-        if (!$app->isClient('administrator')) {
-            throw new \RuntimeException('Apply Admin Tools server rules from the Joomla administrator.');
-        }
-
-        $factory = $app->bootComponent('com_admintools')->getMVCFactory();
+        $factory = Factory::getApplication()->bootComponent('com_admintools')->getMVCFactory();
         // JPATH_COMPONENT still points to com_plugins in the plugin editor.
         Form::addFormPath(JPATH_ADMINISTRATOR . '/components/com_admintools/forms');
         $classes = [

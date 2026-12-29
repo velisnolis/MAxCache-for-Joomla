@@ -35,6 +35,7 @@ spl_autoload_register(static function (string $class): void {
     }
 });
 
+Factory::$tables = ['#__extensions' => [['enabled' => 1]]];
 $failures = [];
 $assertions = 0;
 
