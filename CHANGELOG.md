@@ -5,6 +5,11 @@ GitHub release with the installable ZIP.
 
 ## 0.1.45
 
+- **Computers no longer get the home page at other URLs.** A visit to `/index.php`
+  stored a page there, and since Joomla's rewrite rules turn every URL into
+  `/index.php` inside the server, it was served for every URL without a stored page:
+  pages excluded from the cache, pages not visited yet and missing pages. `/index.php`
+  is never stored now, and the update deletes the copies of earlier versions.
 - Phones get the static page on `mod_maxcache` servers. The generated snippet asked
   for a mobile file for every phone, which the plugin only writes when **Vary by
   Mobile** is on, so with the default settings every phone request was rendered by

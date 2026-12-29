@@ -116,7 +116,7 @@ check('saving an article purges it under every language prefix', ['/ca', '/es', 
 // An article shown by a home menu item lives at / or /<language>.
 Factory::$tables['#__menu'] = [['path' => 'inici', 'home' => 1]];
 check('saving the home article purges the home pages and nothing below them', ['/contacte', '/ca/contacte'],
-    survivors(['/', '/ca', '/es', '/index.php', '/index.php/es', '/contacte', '/ca/contacte'], 'com_content.article', $article));
+    survivors(['/', '/ca', '/es', '/index.php/es', '/contacte', '/ca/contacte'], 'com_content.article', $article));
 
 // The front-end editor saves the same article under another context.
 Factory::$tables['#__menu'] = [];
@@ -127,6 +127,22 @@ check('saving an article from the front end purges it too', ['/ca/bloc'],
 Factory::$cleanedCacheGroups = [];
 survivors([], 'com_content.article', $article);
 check('saving an article renews the structured data Joomla keeps', ['clean schemaorg'], Factory::$cleanedCacheGroups);
+
+// Updating removes the page of /index.php that older versions stored, and only that one.
+eval('namespace Joomla\\CMS\\Installer; class InstallerScript {}');
+require __DIR__ . '/../pkg_maxcache/script.php';
+CacheOperations::purge(CACHE_ROOT);
+foreach (['', '/index.php', '/sub/index.php', '/index.php/ca', '/contacte'] as $path) {
+    mkdir(CACHE_ROOT . '/example.test' . $path, 0755, true);
+    touch(CACHE_ROOT . '/example.test' . $path . '/index-https.html');
+}
+touch(CACHE_ROOT . '/example.test/index.php/index-mobile-https.html_gzip');
+check('updating deletes the stored copies of /index.php', 3, \Pkg_MaxcacheInstallerScript::deleteFrontControllerPages(CACHE_ROOT));
+check('updating keeps the other pages', [true, true, true, false], array_map(
+    static fn (string $path): bool => is_file(CACHE_ROOT . '/example.test' . $path . '/index-https.html'),
+    ['', '/index.php/ca', '/contacte', '/index.php']
+));
+check('updating without a cache root deletes nothing', 0, \Pkg_MaxcacheInstallerScript::deleteFrontControllerPages(''));
 
 // Menu items.
 Factory::$tables['#__menu'] = [];

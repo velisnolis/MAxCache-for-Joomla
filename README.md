@@ -37,6 +37,8 @@ Known limits:
   [Cache Pages with Forms](#pages-with-forms) is on.
 - Requests with a query string are never stored; see
   [Runtime Safeguards](#runtime-safeguards).
+- `/index.php` itself is always rendered by Joomla. On a site without URL rewriting it
+  is the address of the home page; `/` is stored as usual.
 - Targeted purge covers the changed article and the menu items that link to it, in
   every language and URL form. Category, blog and module listings that show the
   article keep their stored copy until a full purge, and so does the old URL after an

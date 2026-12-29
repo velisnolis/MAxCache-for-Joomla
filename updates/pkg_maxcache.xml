@@ -17,6 +17,6 @@
     <maintainer>Alex Miras</maintainer>
     <maintainerurl>https://miras.pro</maintainerurl>
     <targetplatform name="joomla" version="[56]\.[0-9]+"/>
-    <sha256>6a5cb2fd12b7f972b1ee1adc1b0433b75957aa83a936c8aeb7734eae0ea26be0</sha256>
+    <sha256>5a5e7a8e5328f25f4ca32ba80187aa516218f73c4fd87e02c9a246dd34bb5711</sha256>
   </update>
 </updates>

@@ -28,6 +28,15 @@ final class CachePathBuilder
         }
 
         $segments = array_values(array_filter(explode('/', trim($requestPath, '/')), 'strlen'));
+
+        // Joomla's rewrite rules turn every URL into /index.php inside the server, which
+        // would then serve this page for any URL without a stored page of its own.
+        $names = array_map(self::sanitizePathSegment(...), $segments);
+
+        if (end($names) === 'index.php' || array_intersect(['.', '..'], $names) !== []) {
+            return null;
+        }
+
         $parts = [$root, self::sanitizePathSegment($host)];
         $languageSefs = self::normalizeLanguageSefs((array) ($options['language_sefs'] ?? []));
         $hasLanguagePrefix = self::requestHasLanguagePrefix($segments, $languageSefs);

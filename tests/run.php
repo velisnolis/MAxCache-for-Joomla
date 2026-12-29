@@ -437,6 +437,13 @@ foreach ([
 assertSameValue('privacy words in unrelated headers do not disable caching', false,
     ResponseSafety::hasPrivateCacheControl([['name' => 'X-Debug', 'value' => 'private, no-store']]));
 
+// The server would serve the page of /index.php for every URL without a stored page.
+foreach (['/index.php', '/index.php/', '/sub/index.php', '/index%2Ephp', '//index.php', '/index.php/.', '/index.php/x/..'] as $path) {
+    assertSameValue('the front controller has no stored page: ' . $path, null, cachePath(['request_path' => $path]));
+}
+assertSameValue('pages below index.php keep theirs', '/cache/maxcache/www.planadevic.cat/index.php/llet/index-https.html',
+    cachePath(['request_path' => '/index.php/llet']));
+
 $installerScript = (string) file_get_contents(__DIR__ . '/../pkg_maxcache/script.php');
 assertSameValue(
     'package postflight invalidates Joomla plugin metadata after enabling console commands',
