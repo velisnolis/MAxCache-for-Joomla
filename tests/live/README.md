@@ -26,7 +26,8 @@ tests/live/run.sh --restore
 | `update` | From the previous release, with the plugin enabled and disabled |
 | `devices` | Six devices get the stored page, in both server modes |
 | `index.php` | The home page is never the answer to another address |
-| `purge` | Saving an article or a menu item renews its pages and keeps the rest, with six forms of URLs and languages |
+| `purge` | Saving an article renews its pages and the blogs, with six forms of URLs and languages |
+| `changes` | Visitors see each change of articles, categories, modules, menus, templates, settings and YOOtheme Pro in the other pages; background tasks purge nothing; dates |
 | `accents` | Addresses with accents are stored, served, purged and warmed |
 | `yootheme` | Saving in the YOOtheme Pro builder, if the site has it |
 | `load` | Saving and purging while others visit the site |

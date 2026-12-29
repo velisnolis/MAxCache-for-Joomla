@@ -19,7 +19,6 @@ require_once __DIR__ . '/../pkg_maxcache/packages/plg_system_maxcache/src/Suppor
 require_once __DIR__ . '/../pkg_maxcache/packages/plg_system_maxcache/src/Support/SnippetParams.php';
 require_once __DIR__ . '/../pkg_maxcache/packages/plg_system_maxcache/src/Support/HtaccessManager.php';
 require_once __DIR__ . '/../pkg_maxcache/packages/plg_console_maxcache/src/Support/WarmPlanner.php';
-require_once __DIR__ . '/../pkg_maxcache/packages/plg_system_maxcache/src/Support/TargetedPurge.php';
 require_once __DIR__ . '/../pkg_maxcache/packages/plg_system_maxcache/src/Support/AdminPurgeButton.php';
 
 use Vendor\Plugin\Console\Maxcache\Support\WarmPlanner;
@@ -36,7 +35,6 @@ use Vendor\Plugin\System\Maxcache\Support\RegexPatternMatcher;
 use Vendor\Plugin\System\Maxcache\Support\ResponseSafety;
 use Vendor\Plugin\System\Maxcache\Support\SnippetBuilder;
 use Vendor\Plugin\System\Maxcache\Support\SnippetParams;
-use Vendor\Plugin\System\Maxcache\Support\TargetedPurge;
 
 $failures = [];
 $assertions = 0;
@@ -578,11 +576,6 @@ $nestedDirectory = $directoryOperationsRoot . '/host/ca/page';
 
 assertSameValue('directory operations create nested directories without Joomla legacy filesystem classes', true, DirectoryOperations::ensure($nestedDirectory));
 file_put_contents($nestedDirectory . '/index-https.html', 'cached');
-assertSameValue(
-    'directory operations list nested cache directories',
-    true,
-    \in_array($nestedDirectory, DirectoryOperations::listDirectories($directoryOperationsRoot), true)
-);
 assertSameValue('directory operations delete a nested cache tree', true, DirectoryOperations::delete($directoryOperationsRoot . '/host'));
 assertSameValue('directory operations remove the requested cache tree', false, is_dir($directoryOperationsRoot . '/host'));
 rmdir($directoryOperationsRoot);
@@ -723,58 +716,6 @@ assertSameValue('warm: base URL needs http(s) and a host', null, WarmPlanner::pa
 assertSameValue('warm: base URL rejects credentials', null, WarmPlanner::parseBaseUrl('https://u:p@www.example.org'));
 assertSameValue('warm: base URL keeps the port for the request', 'http://localhost:8080', WarmPlanner::parseBaseUrl('http://LOCALHOST:8080/')['base'] ?? null);
 assertSameValue('warm: no plan without a valid base URL', [], WarmPlanner::plan($warmItems, ['base_url' => 'ftp://x']));
-
-// Targeted purge matches the end of the stored path, so one menu path covers every
-// language prefix, index.php/ and the .html suffix, on known hosts only.
-$purgeRoot = sys_get_temp_dir() . '/maxcache-targeted-' . bin2hex(random_bytes(6));
-$purgeFiles = [
-    'www.example.org/index-https.html',
-    'www.example.org/news/index-https.html',
-    'www.example.org/news/item/index-https.html',
-    'www.example.org/news.html/index-https.html',
-    'www.example.org/newsletter/index-https.html',
-    'www.example.org/old-news/index-https.html',
-    'example.org/ca/index-https.html',
-    'example.org/ca/index-https.html_gzip',
-    'example.org/ca/news/index-https.html',
-    'example.org/index.php/es/news/index-https.html',
-    'example.org/ca/about/index-https.html',
-    'other.example/news/index-https.html',
-];
-
-foreach ($purgeFiles as $file) {
-    DirectoryOperations::ensure(\dirname($purgeRoot . '/' . $file));
-    file_put_contents($purgeRoot . '/' . $file, 'x');
-}
-
-$purgedBy = static function (callable $purge) use ($purgeRoot, $purgeFiles): array {
-    $before = array_filter($purgeFiles, static fn (string $file): bool => is_file($purgeRoot . '/' . $file));
-    $purge();
-    clearstatcache();
-
-    return array_values(array_filter($before, static fn (string $file): bool => !is_file($purgeRoot . '/' . $file)));
-};
-$hosts = ['www.example.org', 'example.org'];
-
-assertSameValue('targeted purge ignores unknown and empty paths', [],
-    $purgedBy(static fn () => TargetedPurge::purge($purgeRoot . '/', $hosts, ['/missing', '/', ''])));
-assertSameValue('targeted purge removes the page and its children in every URL form', [
-    'www.example.org/news/index-https.html',
-    'www.example.org/news/item/index-https.html',
-    'www.example.org/news.html/index-https.html',
-    'example.org/ca/news/index-https.html',
-    'example.org/index.php/es/news/index-https.html',
-], $purgedBy(static fn () => TargetedPurge::purge($purgeRoot . '/', $hosts, ['/news/'])));
-assertSameValue('targeted purge of a home page keeps the pages below it', [
-    'www.example.org/index-https.html',
-    'example.org/ca/index-https.html',
-    'example.org/ca/index-https.html_gzip',
-], $purgedBy(static fn () => TargetedPurge::purge($purgeRoot, $hosts, [], ['/', '/ca', '/es'])));
-assertSameValue('targeted purge leaves no temporary directories', [],
-    glob($purgeRoot . '/.purge-*'));
-TargetedPurge::purge($purgeRoot . '-missing', $hosts, ['/news'], ['/']);
-assertSameValue('targeted purge does not create a missing cache root', false, is_dir($purgeRoot . '-missing'));
-DirectoryOperations::delete($purgeRoot);
 
 $adminPage = '<body><div class="header-items d-flex ms-auto"></div></body>';
 $withButton = AdminPurgeButton::inject($adminPage, 'tok3n', '/administrator/index.php', ['Snippet "outdated"']);

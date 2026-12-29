@@ -153,6 +153,10 @@ namespace Joomla\CMS {
         public static ?array $tables = null;
         /** @var string[] Tables changed by a query. */
         public static array $executed = [];
+        /** @var string[] What the queries asked for. */
+        public static array $queried = [];
+        /** @var string[] */
+        public static array $conditions = [];
 
         public static function getContainer(): object
         {
@@ -284,8 +288,8 @@ namespace MaxcacheTests {
         public function quoteName(string $name): string { return $name; }
         public function quote(string $value): string { return $value; }
         public function select(mixed $columns): static { return $this; }
-        public function from(string $table): static { $this->table = $table; return $this; }
-        public function where(string $condition): static { return $this; }
+        public function from(string $table): static { \Joomla\CMS\Factory::$queried[] = $this->table = $table; return $this; }
+        public function where(string $condition): static { \Joomla\CMS\Factory::$conditions[] = $condition; return $this; }
         public function setQuery(mixed $query): static { return $this; }
         public function update(string $table): static { $this->table = $table; return $this; }
         public function set(string $assignment): static { return $this; }
@@ -316,6 +320,7 @@ namespace MaxcacheTests {
         }
 
         public function getCmd(string $key, string $default = ''): string { return (string) ($this->values[$key] ?? $default); }
+        public function getString(string $key, string $default = ''): string { return (string) ($this->values[$key] ?? $default); }
         public function getInt(string $key, int $default = 0): int { return (int) ($this->values[$key] ?? $default); }
         public function getMethod(): string { return (string) ($this->values['method'] ?? 'GET'); }
     }

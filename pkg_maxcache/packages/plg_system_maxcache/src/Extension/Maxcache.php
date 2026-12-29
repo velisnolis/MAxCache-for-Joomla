@@ -40,17 +40,16 @@ use Vendor\Plugin\System\Maxcache\Support\DirectoryOperations;
 use Vendor\Plugin\System\Maxcache\Support\HtaccessManager;
 use Vendor\Plugin\System\Maxcache\Support\JoomlaCacheCleaner;
 use Vendor\Plugin\System\Maxcache\Support\LanguageRoutingDetector;
-use Vendor\Plugin\System\Maxcache\Support\PurgePathResolver;
 use Vendor\Plugin\System\Maxcache\Support\RegexPatternMatcher;
 use Vendor\Plugin\System\Maxcache\Support\RegularLabsCacheCleanerConfigurator;
 use Vendor\Plugin\System\Maxcache\Support\RegularLabsCacheCleanerDetector;
 use Vendor\Plugin\System\Maxcache\Support\ResponseSafety;
+use Vendor\Plugin\System\Maxcache\Support\ScheduledChanges;
 use Vendor\Plugin\System\Maxcache\Support\SiteHostDetector;
 use Vendor\Plugin\System\Maxcache\Support\SnippetApplier;
 use Vendor\Plugin\System\Maxcache\Support\SnippetParams;
 use Vendor\Plugin\System\Maxcache\Support\SystemCacheStatus;
 use Vendor\Plugin\System\Maxcache\Support\SystemCacheSettings;
-use Vendor\Plugin\System\Maxcache\Support\TargetedPurge;
 
 \defined('_JEXEC') or die;
 
@@ -60,6 +59,17 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
 
     private const SNIPPET_STATUS_CACHE_KEY = 'plg_system_maxcache.snippet_status_cache';
     private const SNIPPET_STATUS_CACHE_TTL = 300;
+
+    /** The parts of Joomla whose changes visitors can see. Others clean their caches in the background. */
+    private const PUBLIC_COMPONENTS = [
+        'com_banners', 'com_categories', 'com_config', 'com_contact', 'com_content', 'com_fields', 'com_languages',
+        'com_menus', 'com_modules', 'com_newsfeeds', 'com_plugins', 'com_tags', 'com_templates',
+    ];
+
+    /** Saved by YOOtheme without any event. Clearing its cache deletes images that stored pages show. */
+    private const YOOTHEME_CHANGES = [
+        'customizer', 'module', 'builder/template', 'builder/template/reorder', 'theme/style', 'import', 'cache/clear',
+    ];
 
     private ?SiteRouter $router;
     private bool $eligible = false;
@@ -78,19 +88,51 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
     public static function getSubscribedEvents(): array
     {
         return [
+            'onAfterInitialise' => 'onAfterInitialise',
             'onAfterRoute' => 'onAfterRoute',
             'onAfterRender' => 'onAfterRender',
             // Run after other onBeforeRespond listeners, so the stored artifact and
             // the privacy check see the final body and headers.
             'onBeforeRespond' => ['onBeforeRespond', Priority::MIN],
-            'onContentAfterSave' => 'onContentAfterSave',
-            'onContentChangeState' => 'onContentChangeState',
-            'onContentAfterDelete' => 'onContentAfterDelete',
+            // YOOtheme saves its templates in this event.
+            'onAfterRespond' => ['onAfterRespond', Priority::MIN],
+            // Custom fields are saved in this event too.
+            'onContentAfterSave' => ['onContentChange', Priority::MIN],
+            'onContentChangeState' => 'onContentChange',
+            'onContentAfterDelete' => 'onContentChange',
+            'onContentCleanCache' => 'onContentCleanCache',
+            'onApplicationAfterSave' => 'onApplicationAfterSave',
             'onExtensionAfterSave' => 'onExtensionAfterSave',
             'onMaxcachePurgeAll' => 'onMaxcachePurgeAll',
             'onTableAfterStore' => 'onExtensionTableChange',
             'onTableAfterPublish' => 'onExtensionTableChange',
         ];
+    }
+
+    /**
+     * Joomla says nothing when a start or end date comes: the first request after it purges. Here
+     * and not in onAfterRoute, which Joomla does not reach when the address does not exist.
+     */
+    public function onAfterInitialise(Event $event): void
+    {
+        try {
+            if ($this->isScheduledChangeDue()) {
+                $this->purgeAll();
+            }
+        } catch (\Throwable $exception) {
+            // Never answer a visitor with an error page for this; the next request tries again.
+        }
+    }
+
+    /** Also notes the next date, if nobody has done it since the last purge. */
+    private function isScheduledChangeDue(): bool
+    {
+        try {
+            return $this->purgesOnChange()
+                && ScheduledChanges::isDue(rtrim((string) $this->params->get('cache_root', '/var/cache/joomla-maxcache'), '/'));
+        } catch (\Throwable $exception) {
+            return false;
+        }
     }
 
     public function onAfterRoute(AfterRouteEvent $event): void
@@ -155,6 +197,8 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
 
         $this->gzipPath = $this->params->get('write_gzip', 0) ? $this->targetPath . '_gzip' : null;
         $this->purgeGeneration = CacheOperations::generation((string) $this->params->get('cache_root', '/var/cache/joomla-maxcache'));
+        // This request may have purged. Note the next date before rendering: the next visit may come after it.
+        $this->isScheduledChangeDue();
         $this->eligible = true;
         $this->emitDebugHeaders('eligible');
     }
@@ -235,6 +279,9 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
             $this->rejectResponse($rejection);
             return;
         }
+
+        // The first page of a new cache root has just created it: the date could not be noted before.
+        $this->isScheduledChangeDue();
 
         // The content was read before the purge: storing it would bring the old page back.
         if (CacheOperations::generation((string) $this->params->get('cache_root', '/var/cache/joomla-maxcache')) !== $this->purgeGeneration) {
@@ -389,49 +436,50 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
         }
     }
 
-    public function onContentAfterSave(AfterSaveEvent $event): void
+    public function onContentChange(Event $event): void
     {
-        $context = self::purgeContext($event->getContext());
-        $item = $event->getItem();
-
-        if ($context === null || !\is_object($item)) {
-            return;
-        }
-
-        $this->purgeChangedItems($context, [$item]);
+        $this->purgeAfterChange((string) $event->getArgument('context', ''));
     }
 
-    public function onContentChangeState(Event $event): void
+    /**
+     * Every model of Joomla cleans its caches after a change, also when it only sorts a list or
+     * duplicates a module, which have no event of their own.
+     */
+    public function onContentCleanCache(Event $event): void
     {
-        $context = self::purgeContext((string) $event->getArgument('context', ''));
-
-        if ($context === null) {
-            return;
+        // On the site it can be a visitor who rates an article.
+        if (!$this->getApplication()->isClient('site')) {
+            $this->purgeAfterChange((string) $event->getArgument('defaultgroup', ''));
         }
-
-        $pks = $event->getArgument('pks', []);
-        $ids = \is_array($pks) ? $pks : [$pks];
-        $items = PurgePathResolver::loadItemsByIds($context, $ids);
-
-        $this->purgeChangedItems($context, $items);
     }
 
-    public function onContentAfterDelete(Event $event): void
+    public function onApplicationAfterSave(Event $event): void
     {
-        $context = self::purgeContext((string) $event->getArgument('context', ''));
-        $item = $event->getArgument('item');
+        $this->purgeAfterChange('com_config');
+    }
 
-        if ($context === null || !\is_object($item)) {
-            return;
+    /** YOOtheme asks for the same permission. A refusal can be a redirect or the login form, with no error code. */
+    public function onAfterRespond(Event $event): void
+    {
+        $app = $this->getApplication();
+        $input = $app->getInput();
+
+        if (
+            $input->getCmd('option') === 'com_ajax'
+            && \in_array($input->getMethod(), ['POST', 'DELETE'], true)
+            && \in_array(trim($input->getString('p', ''), '/'), self::YOOTHEME_CHANGES, true)
+            && $app->getResponse()->getStatusCode() < 400
+            && $app->getIdentity()?->authorise('core.edit', 'com_templates')
+        ) {
+            $this->purgeAfterChange('com_templates');
         }
-
-        $this->purgeChangedItems($context, [$item]);
     }
 
     public function onExtensionAfterSave(AfterSaveEvent $event): void
     {
         $context = $event->getContext();
         $item = $event->getItem();
+        $this->purgeAfterChange($context);
 
         if (!\is_object($item) || !$this->isOwnPluginSave($context, $item)) {
             return;
@@ -527,72 +575,38 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
         }
     }
 
-    private static function purgeContext(string $context): ?string
+    /**
+     * A category, a module or a menu can be in any page, and so can an article: in blogs, in modules
+     * and in the dynamic content of a page builder. Every change purges the whole cache.
+     *
+     * @param string $source An event context ("com_content.article") or a cache group ("mod_menu").
+     */
+    private function purgeAfterChange(string $source): void
     {
-        return match ($context) {
-            // Joomla names the front-end article editor after its form.
-            'com_content.article', 'com_content.form' => 'com_content.article',
-            'com_menus.item' => $context,
-            default => null,
-        };
-    }
+        $extension = explode('.', $source)[0];
 
-    private function purgeChangedItems(string $context, array $items): void
-    {
+        if (
+            (!\in_array($extension, self::PUBLIC_COMPONENTS, true) && !str_starts_with($extension, 'mod_'))
+            || !$this->purgesOnChange()
+        ) {
+            return;
+        }
+
         try {
-            $this->purgePagesOfItems($context, array_filter($items, 'is_object'));
+            $this->purgeAll();
         } catch (\Throwable $exception) {
-            // The content is already saved: say that visitors may still get the old page.
+            // The change is already saved: say that visitors may still get the old pages.
             $this->getApplication()->enqueueMessage(
-                'MAx Cache could not remove the stored pages of this change: ' . $exception->getMessage(),
+                'MAx Cache could not remove the stored pages after this change: ' . $exception->getMessage(),
                 'warning'
             );
         }
     }
 
-    private function purgePagesOfItems(string $context, array $items): void
+    private function purgesOnChange(): bool
     {
-        if ($this->params->get('purge_strategy', 'targeted') === 'full') {
-            if ($this->shouldRunFullPurgeForContentChange()) {
-                $this->purgeAll();
-            }
-
-            return;
-        }
-
-        $paths = [];
-        $home = false;
-
-        foreach ($items as $item) {
-            // Joomla also uses the home item for pages without a menu item of their own.
-            if ($context === 'com_menus.item' && (int) ($item->home ?? 0) === 1) {
-                $this->purgeAll();
-                return;
-            }
-
-            $resolved = PurgePathResolver::resolve($context, $item);
-            $paths = array_merge($paths, $resolved['paths']);
-            $home = $home || $resolved['home'];
-        }
-
-        if ($paths === []) {
-            $this->purgeAll();
-            return;
-        }
-
-        JoomlaCacheCleaner::cleanStructuredData();
-        TargetedPurge::purge(
-            (string) $this->params->get('cache_root', '/var/cache/joomla-maxcache'),
-            $this->getKnownHosts(),
-            $paths,
-            $home ? PurgePathResolver::homePaths() : []
-        );
-    }
-
-    private function shouldRunFullPurgeForContentChange(): bool
-    {
-        return !$this->usesRegularLabsAutomation()
-            && (bool) (int) $this->params->get('full_regenerate_on_save', 1);
+        return (string) $this->params->get('purge_strategy', 'targeted') !== 'full'
+            || ((bool) (int) $this->params->get('full_regenerate_on_save', 1) && !$this->usesRegularLabsAutomation());
     }
 
     private function resetRequestState(): void

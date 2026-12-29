@@ -3,6 +3,24 @@
 Release notes for MAxCache for Joomla, newest first. Each version is published as a
 GitHub release with the installable ZIP.
 
+## 0.1.49
+
+- **Visitors see every change.** Saving an article only renewed its own pages: blogs, modules
+  and home pages that show it kept the old text, and changes in categories, modules, menus,
+  templates and settings renewed nothing. Now any of them empties the static cache, and the
+  next visits store the pages again.
+- It also covers what YOOtheme Pro saves without telling Joomla: modules, the customizer and
+  templates. Clearing the cache of YOOtheme deletes images that stored pages use, so it
+  empties the static cache too.
+- **Start and end dates work.** Articles, featured articles, modules, menu items, banners,
+  contacts, news feeds and tags appear or disappear with the first request that reaches Joomla
+  after the date.
+- Looking for updates, backups and changes in users do not empty the cache.
+- The option **Purge Strategy** is now **When to purge**: after every change, or choose when.
+  The saved settings stay as they are.
+
+After updating, purge once: the stored pages may be older than the last changes.
+
 ## 0.1.48
 
 Only for sites with the Apache snippet. Those with `mod_maxcache` do not change.

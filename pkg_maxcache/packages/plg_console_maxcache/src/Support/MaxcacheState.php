@@ -157,7 +157,7 @@ final class MaxcacheState
             $issues[] = [
                 'severity' => 'warning',
                 'code' => 'site-hosts-empty',
-                'message' => 'No site hosts are configured for deterministic paths and targeted purge.',
+                'message' => 'No site hosts are configured for deterministic paths.',
             ];
         }
 

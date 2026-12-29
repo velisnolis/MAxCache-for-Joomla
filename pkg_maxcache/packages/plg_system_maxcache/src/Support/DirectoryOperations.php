@@ -33,35 +33,6 @@ final class DirectoryOperations
     }
 
     /**
-     * @return list<string>
-     */
-    public static function listDirectories(string $root): array
-    {
-        if (!is_dir($root) || is_link($root)) {
-            return [];
-        }
-
-        $directories = [];
-
-        try {
-            $iterator = new \RecursiveIteratorIterator(
-                new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
-                \RecursiveIteratorIterator::SELF_FIRST
-            );
-
-            foreach ($iterator as $item) {
-                if ($item->isDir() && !$item->isLink()) {
-                    $directories[] = $item->getPathname();
-                }
-            }
-        } catch (\UnexpectedValueException $exception) {
-            return $directories;
-        }
-
-        return $directories;
-    }
-
-    /**
      * Takes files and directories out of the cache at once, then deletes them.
      *
      * Deleting a tree in place fails when a visitor stores a page in it meanwhile, and
