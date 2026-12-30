@@ -30,6 +30,7 @@ Joomla auto-updates.
 - generated Apache / `mod_maxcache` snippet with preview, status detection and an
   explicit `Apply snippet` action with backup, also through Akeeba Admin Tools
 - dynamic module fragments and on-demand CSRF tokens for cached pages
+- optionally, the pages a purge removes are stored again in the background
 - console commands for status, diagnosis, purge and warm-up
 
 Known limits:
@@ -48,9 +49,8 @@ Known limits:
   They can [ask for it](#purging-from-another-extension).
 - When a start or end date comes, the pages change with the next request that reaches
   Joomla, not at that second: stored pages are served without PHP.
-- After a purge, `maxcache:warm` rebuilds only the top-level menu pages, and only
-  when it is run. For every other page the first visitor pays for the full Joomla
-  render.
+- After a purge, the first visitor of each page pays for the full Joomla render, unless
+  the site [stores its pages again](#warm-up) by itself.
 
 Release notes are in [CHANGELOG.md](CHANGELOG.md).
 
@@ -259,6 +259,27 @@ file/byte count it would remove. The command refuses an empty, relative, symlink
 site-root, or known system-level cache path.
 
 ### Warm-up
+
+With **Pages to store again after purging** above 0, the plugin notes which pages were stored
+before each purge and asks for them again afterwards, up to that number. It is off by default.
+
+- It works in the PHP process of the request that purged, after sending its answer: nobody
+  waits for it. It needs PHP-FPM or LiteSpeed / CloudLinux LSAPI. With others, the option does
+  nothing; use the command below.
+- It starts when nothing has changed for 10 seconds, so several saves in a row count as one.
+  Another purge in the middle makes it start again.
+- It asks for one page at a time, home pages and sections first, and rests between pages as
+  long as the last one took. After three refusals in a row (403, 429 or 5xx) it gives up. It
+  never runs twice at once, nor for more than 10 minutes.
+- After a purge from the console, or if the server stops the process, the next visit that
+  reaches Joomla goes on with the list, for an hour.
+- It asks only for pages of the hosts in **Known Site Hosts**, never for a name that came from
+  a visitor. If that setting is empty, the option does nothing.
+- Requests go to the address of this server, not through a CDN. If it does not answer there,
+  they go to the public address.
+- If Joomla has a scheduled task due, it puts a script in the page for browsers to run it. The
+  plugin runs the task first, so the script does not stay in the stored pages.
+- Pages purged by Cache Cleaner are not noted.
 
 `maxcache:warm` requests the published top-level menu items of the site menus as a
 guest, so the system plugin stores them again after a purge. Submenu items, articles

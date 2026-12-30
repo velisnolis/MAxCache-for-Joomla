@@ -12,6 +12,13 @@ namespace Vendor\Plugin\System\Maxcache\Support;
 final class CacheOperations
 {
     private const GENERATION_FILE = '.generation';
+    /** Kept by purges. */
+    private const OWN_FILES = [
+        self::GENERATION_FILE,
+        CacheWarmer::QUEUE_FILE,
+        CacheWarmer::LOCK_FILE,
+        CacheWarmer::QUEUE_LOCK_FILE,
+    ];
 
     /**
      * @return array{exists: bool, files: int, bytes: int}
@@ -137,7 +144,7 @@ final class CacheOperations
 
         // The root itself stays, with the leftovers of any interrupted purge removed.
         foreach (new \FilesystemIterator($root, \FilesystemIterator::SKIP_DOTS) as $item) {
-            if ($item->getFilename() !== self::GENERATION_FILE) {
+            if (!\in_array($item->getFilename(), self::OWN_FILES, true)) {
                 $paths[] = $item->getPathname();
             }
         }
@@ -154,7 +161,9 @@ final class CacheOperations
     {
         $root = self::purge($path, $siteRoot)['root'];
 
-        @unlink($root . '/' . self::GENERATION_FILE);
+        foreach (self::OWN_FILES as $file) {
+            @unlink($root . '/' . $file);
+        }
 
         if (!@rmdir($root) && is_dir($root)) {
             throw new \RuntimeException('That folder could not be deleted.');

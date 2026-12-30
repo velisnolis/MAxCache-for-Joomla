@@ -356,7 +356,7 @@ function prepare(array $settings = [], array $configuration = [], bool $language
         'item_associations' => '0', 'remove_default_prefix' => $hidePrefix ? '1' : '0', 'lang_cookie' => '0', 'alternate_meta' => '0'])
         . "' WHERE type = 'plugin' AND folder = 'system' AND element = 'languagefilter'");
     // The home page of the test site may have a form.
-    $settings += ['cache_root' => CACHE_ROOT, 'vary_language' => (int) $languages, 'server_snippet_mode' => 'mod_maxcache', 'cache_form_pages' => '1', 'debug_headers' => '1', 'write_gzip' => '0'];
+    $settings += ['cache_root' => CACHE_ROOT, 'vary_language' => (int) $languages, 'server_snippet_mode' => 'mod_maxcache', 'cache_form_pages' => '1', 'debug_headers' => '1', 'write_gzip' => '0', 'warm_pages' => '0'];
     sql("UPDATE #__extensions SET enabled = 1, params = JSON_SET(IF(params = '', '{}', params)" . implode('', array_map(
         static fn ($name, $value) => ", '$.$name', '$value'", array_keys($settings), $settings)) . ') WHERE ' . PLUGIN);
     if (status() !== 'applied') {

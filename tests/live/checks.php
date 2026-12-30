@@ -424,6 +424,93 @@ $groups['yootheme'] = static function (): void {
     }
 };
 
+// Nobody visits the site after a purge: it stores its pages again by itself.
+$groups['warm'] = static function (): void {
+    global $ids;
+    $visitAll = static function (array $paths): array {
+        array_map(visit(...), $paths);
+        return stored();
+    };
+    $waitFor = static function (string $label, array $pages, int $seconds = 60): void {
+        $start = microtime(true);
+        while (stored() !== $pages && microtime(true) - $start < $seconds) {
+            usleep(250000);
+        }
+        $now = stored();
+        check("$label: every page is stored again", $now === $pages, sprintf('%d of %d after %.0f s, missing %s', count(array_intersect($pages, $now)), count($pages), microtime(true) - $start, implode(' ', array_diff($pages, $now))));
+    };
+    $due = static fn () => sql("UPDATE #__scheduler_tasks SET next_execution = UTC_TIMESTAMP() - INTERVAL 1 MINUTE, locked = NULL WHERE state = 1 AND type = 'session.gc'");
+    $isDue = static fn (): bool => (bool) value("SELECT COUNT(*) FROM #__scheduler_tasks WHERE state = 1 AND type = 'session.gc' AND next_execution < UTC_TIMESTAMP()");
+    sql("UPDATE #__content SET alias = 'mx-contról' WHERE id = {$ids['other']}");
+
+    try {
+        // Languages, and an address with accents.
+        prepare(['warm_pages' => '100', 'site_hosts' => HOST], ['unicodeslugs' => 'true'], true);
+        $paths = ['/ca', '/es', '/en/mx-blog', '/en/mx-blog/mx-article', '/en/mx-blog/mx-page', '/en/mx-blog/mx-contr%C3%B3l', '/ca/noticies', '/es/noticias/mx-es'];
+        $pages = $visitAll($paths);
+        check('the pages are stored before', count($pages) === count($paths), implode(' ', $pages));
+        // As if a visitor had asked for the site with another name and port.
+        mkdir(CACHE_ROOT . '/192.0.2.1:2087');
+        touch(CACHE_ROOT . '/192.0.2.1:2087/index-https.html');
+        $due();
+        foreach (['first', 'second'] as $time) {
+            $title = 'MXLAB mx-article v' . nextNumber();
+            saveArticle('article', $title);
+            check("the $time save empties the cache", stored() === [], implode(' ', stored()));
+            $start = microtime(true);
+            admin()->get('/administrator/index.php?option=com_content&view=articles', true);
+            check("after the $time save, the administrator does not wait", microtime(true) - $start < 3, sprintf('%.1f s', microtime(true) - $start));
+            sleep(4);
+        }
+        check('it waits until the editor stops', stored() === [], implode(' ', stored()));
+        $noted = (string) file_get_contents(CACHE_ROOT . '/.warm');
+        check('it notes the pages of the known hosts only', str_contains($noted, HOST . '/ca/') && !str_contains($noted, '2087'), $noted);
+        $waitFor('after saving', $pages);
+        foreach ($paths as $path) {
+            checkStatic('after saving', $path);
+            checkStatic('after saving', $path, 'iphone');
+        }
+        check('after saving: the stored list has the last title', str_contains(visit('/en/mx-blog')->body, $title));
+        check('the scheduled task that was due has run', !$isDue());
+        $asking = array_filter($pages, static fn (string $page): bool => str_contains((string) file_get_contents(CACHE_ROOT . '/' . $page), 'schedulerunner'));
+        check('no stored page asks for scheduled tasks', $asking === [], implode(' ', $asking));
+        sleep(1);
+        $lock = fopen(CACHE_ROOT . '/.warm-lock', 'c');
+        check('the process has ended', flock($lock, LOCK_EX | LOCK_NB) && !file_exists(CACHE_ROOT . '/.warm'));
+        fclose($lock);
+
+        // The console has nobody to answer: the next visit that reaches Joomla does it.
+        purge();
+        visit('/en/mx-blog');
+        $waitFor('after a purge from the console and a visit', $pages);
+
+        // Another extension that purges in a scheduled task.
+        exec(escapeshellarg((string) getenv('SITE_PHP')) . ' ' . escapeshellarg(__DIR__ . '/event.php') . ' 2>&1', $output);
+        $result = json_decode((string) end($output), true);
+        check('a purge asked for by another extension in the console works', ($result['files'] ?? 0) >= count($pages) && !isset($result['error']), implode(' ', $output));
+
+        // The same page for a visitor, and without the option nothing happens.
+        $page = preg_grep('#mx-contr#', $pages);
+        $page = CACHE_ROOT . '/' . end($page);
+        visit('/en/mx-blog');
+        $waitFor('after that purge and a visit', $pages);
+        $clean = static fn (string $body): string => (string) preg_replace('/\b[0-9a-f]{32}\b|(?<="userInteractionCount":)\d+/', '', $body);
+        $warmed = $clean((string) file_get_contents($page));
+        prepare(['warm_pages' => '0', 'site_hosts' => HOST], ['unicodeslugs' => 'true'], true);
+        visit('/en/mx-blog/mx-contr%C3%B3l');
+        $visited = $clean((string) file_get_contents($page));
+        $from = strspn($visited ^ $warmed, "\0");
+        check('a visitor would have stored the same page', $visited === $warmed, substr($visited, max(0, $from - 60), 160) . ' <> ' . substr($warmed, max(0, $from - 60), 160));
+        $visitAll($paths);
+        saveArticle('article', $title);
+        visit('/en/mx-blog');
+        sleep(13);
+        check('without the option, only visits store pages', count(stored()) === 1, implode(' ', stored()));
+    } finally {
+        sql("UPDATE #__content SET alias = 'mx-other' WHERE id = {$ids['other']}");
+    }
+};
+
 // Visitors store pages while an editor saves and somebody purges.
 $groups['load'] = static function (): void {
     prepare();
