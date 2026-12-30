@@ -17,12 +17,29 @@ final class BackupDirectory
     /** Until 0.1.49. Clearing the cache of Joomla, all of it or what has expired, deletes the files there. */
     private const OLD_PATH = '/administrator/cache/maxcache-backups';
 
+    /** An <If> with Require in the .htaccess of the site wins over the first line, but not over the last rule. */
+    private const DENY = <<<'APACHE'
+        Require all denied
+        <IfModule mod_rewrite.c>
+            RewriteEngine On
+            RewriteRule ^ - [F]
+        </IfModule>
+
+        APACHE;
+
     public static function ensure(): string
     {
         $dir = JPATH_ROOT . self::PATH;
 
         if (!DirectoryOperations::ensure($dir)) {
             throw new \RuntimeException('Could not create backup directory: ' . $dir);
+        }
+
+        // Where Apache runs as the same user as PHP, the permissions of the folder do not stop visitors.
+        $deny = $dir . '/.htaccess';
+
+        if (!is_file($deny) && @file_put_contents($deny, self::DENY) === false) {
+            throw new \RuntimeException('Could not protect backup directory: ' . $dir);
         }
 
         return $dir;

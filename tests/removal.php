@@ -309,6 +309,7 @@ touch($old . '/by-hand.tgz', 1_000_000_000);
 check('updating moves the backups and whatever is with them', [[], ['by-hand.tgz' => 'two', 'htaccess.1.bak' => 'one'], [], false], updated());
 check('they keep their date', 1_000_000_000, filemtime($backups . '/by-hand.tgz'));
 check('their folder is private', 0, fileperms($backups) & 0007);
+check('Apache is told not to serve them', "Require all denied\n<IfModule mod_rewrite.c>\n    RewriteEngine On\n    RewriteRule ^ - [F]\n</IfModule>\n", @file_get_contents($backups . '/.htaccess'));
 
 mkdir($old);
 file_put_contents($old . '/htaccess.1.bak', 'another');

@@ -100,8 +100,13 @@ $groups['backups'] = static function (): void {
         check("$button: Joomla empties its cache", !file_exists($witness), $message);
         check("$button: the copies of .htaccess are kept", backups() === $copies, implode(' ', array_keys(backups())));
     }
-    $page = visit(substr(backupFiles()[0] ?? SITE_ROOT . '/none', strlen(SITE_ROOT)));
-    check('visitors cannot read the copies', in_array($page->code, [403, 404], true), $page->served());
+    // As on servers where the permissions of the folder do not stop Apache.
+    $file = backupFiles()[0] ?? SITE_ROOT . '/none';
+    chmod(dirname($file), 0755);
+    chmod($file, 0644);
+    $page = visit(substr($file, strlen(SITE_ROOT)));
+    // 404 where the server sends its own 403 page through the rules of Joomla.
+    check('visitors cannot read the copies', in_array($page->code, [403, 404], true) && !str_contains($page->body, trim((string) file_get_contents($file))), $page->served());
 };
 
 $groups['devices'] = static function (): void {
