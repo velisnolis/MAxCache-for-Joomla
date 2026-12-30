@@ -445,10 +445,13 @@ $groups['warm'] = static function (): void {
 
     try {
         // Languages, and an address with accents.
-        prepare(['warm_pages' => '100'], ['unicodeslugs' => 'true'], true);
+        prepare(['warm_pages' => '100', 'site_hosts' => HOST], ['unicodeslugs' => 'true'], true);
         $paths = ['/ca', '/es', '/en/mx-blog', '/en/mx-blog/mx-article', '/en/mx-blog/mx-page', '/en/mx-blog/mx-contr%C3%B3l', '/ca/noticies', '/es/noticias/mx-es'];
         $pages = $visitAll($paths);
         check('the pages are stored before', count($pages) === count($paths), implode(' ', $pages));
+        // As if a visitor had asked for the site with another name and port.
+        mkdir(CACHE_ROOT . '/192.0.2.1:2087');
+        touch(CACHE_ROOT . '/192.0.2.1:2087/index-https.html');
         $due();
         foreach (['first', 'second'] as $time) {
             $title = 'MXLAB mx-article v' . nextNumber();
@@ -460,6 +463,8 @@ $groups['warm'] = static function (): void {
             sleep(4);
         }
         check('it waits until the editor stops', stored() === [], implode(' ', stored()));
+        $noted = (string) file_get_contents(CACHE_ROOT . '/.warm');
+        check('it notes the pages of the known hosts only', str_contains($noted, HOST . '/ca/') && !str_contains($noted, '2087'), $noted);
         $waitFor('after saving', $pages);
         foreach ($paths as $path) {
             checkStatic('after saving', $path);
@@ -491,7 +496,7 @@ $groups['warm'] = static function (): void {
         $waitFor('after that purge and a visit', $pages);
         $clean = static fn (string $body): string => (string) preg_replace('/\b[0-9a-f]{32}\b|(?<="userInteractionCount":)\d+/', '', $body);
         $warmed = $clean((string) file_get_contents($page));
-        prepare(['warm_pages' => '0'], ['unicodeslugs' => 'true'], true);
+        prepare(['warm_pages' => '0', 'site_hosts' => HOST], ['unicodeslugs' => 'true'], true);
         visit('/en/mx-blog/mx-contr%C3%B3l');
         $visited = $clean((string) file_get_contents($page));
         $from = strspn($visited ^ $warmed, "\0");

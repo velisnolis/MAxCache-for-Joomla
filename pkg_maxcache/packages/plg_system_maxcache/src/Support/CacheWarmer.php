@@ -31,8 +31,13 @@ final class CacheWarmer
     private const MAX_REFUSALS = 3;
     private const MAX_TASKS = 10;
 
-    /** Notes the pages that a purge is going to remove. Call it before. */
-    public static function queue(string $root, int $limit): void
+    /**
+     * Notes the pages that a purge is going to remove. Call it before.
+     *
+     * @param string[] $hosts Hosts in the settings. Without them, a visitor can have a page stored under
+     *                        any name and port, and this server would ask itself for it.
+     */
+    public static function queue(string $root, int $limit, array $hosts): void
     {
         if ($limit < 1 || !is_dir($root) || !CacheOperations::isSafeRoot($root, JPATH_ROOT)) {
             return;
@@ -60,7 +65,11 @@ final class CacheWarmer
         }
 
         // Read after the files: a purge writes the list before it removes them.
-        $pages = array_keys($pages + array_fill_keys(self::pending($root), true));
+        $folders = array_map(static fn (string $host): string => CachePathBuilder::sanitizePathSegment(strtolower($host)), $hosts);
+        $pages = array_filter(
+            array_keys($pages + array_fill_keys(self::pending($root), true)),
+            static fn (string $page): bool => \in_array(strstr($page, '/', true), $folders, true)
+        );
 
         if ($pages === []) {
             return;
@@ -190,27 +199,26 @@ final class CacheWarmer
 
     /**
      * Asks this same server, so that no CDN or firewall in between takes it for a robot. If it does not
-     * answer there, asks the public address, only for the hosts in the settings: a stored host can be
-     * whatever a visitor sent.
+     * answer there, asks the public address.
      *
-     * @param string[] $publicHosts
+     * @param string[] $hosts Hosts in the settings, in lower case. It asks for no others.
      */
-    public static function client(string $serverAddress, array $publicHosts): \Closure
+    public static function client(string $serverAddress, array $hosts): \Closure
     {
         $direct = $serverAddress !== '' && \defined('CURLOPT_RESOLVE');
         $answered = false;
 
-        return static function (string $url, bool $mobile) use ($serverAddress, $publicHosts, &$direct, &$answered): array {
+        return static function (string $url, bool $mobile) use ($serverAddress, $hosts, &$direct, &$answered): array {
             $parts = parse_url($url);
             $host = (string) $parts['host'];
             $port = $parts['port'] ?? ($parts['scheme'] === 'https' ? 443 : 80);
             $address = str_contains($serverAddress, ':') ? '[' . $serverAddress . ']' : $serverAddress;
 
-            for (;;) {
-                if (!$direct && !\in_array($host . (isset($parts['port']) ? ':' . $port : ''), $publicHosts, true)) {
-                    return [0, '', ''];
-                }
+            if (!\in_array($host . (isset($parts['port']) ? ':' . $port : ''), $hosts, true)) {
+                return [0, '', ''];
+            }
 
+            for (;;) {
                 try {
                     // Only the status and the stored file matter: the certificate of this server can be
                     // one that only the CDN knows.

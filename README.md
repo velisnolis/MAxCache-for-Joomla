@@ -273,8 +273,10 @@ before each purge and asks for them again afterwards, up to that number. It is o
   never runs twice at once, nor for more than 10 minutes.
 - After a purge from the console, or if the server stops the process, the next visit that
   reaches Joomla goes on with the list, for an hour.
+- It asks only for pages of the hosts in **Known Site Hosts**, never for a name that came from
+  a visitor. If that setting is empty, the option does nothing.
 - Requests go to the address of this server, not through a CDN. If it does not answer there,
-  they go to the public address, only for the hosts in **Known Site Hosts**.
+  they go to the public address.
 - If Joomla has a scheduled task due, it puts a script in the page for browsers to run it. The
   plugin runs the task first, so the script does not stay in the stored pages.
 - Pages purged by Cache Cleaner are not noted.

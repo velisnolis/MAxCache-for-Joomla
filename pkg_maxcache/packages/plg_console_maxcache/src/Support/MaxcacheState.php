@@ -215,7 +215,11 @@ final class MaxcacheState
 
         if ($snapshot['enabled']) {
             // The next visit that reaches Joomla stores them again after its answer.
-            CacheWarmer::queue((string) $cache['root'], $snapshot['configuration']['warm_pages']);
+            CacheWarmer::queue(
+                (string) $cache['root'],
+                $snapshot['configuration']['warm_pages'],
+                $snapshot['configuration']['site_hosts']
+            );
         }
 
         $result = CacheOperations::purge((string) $cache['root'], JPATH_ROOT);

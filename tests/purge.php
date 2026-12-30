@@ -278,7 +278,7 @@ $purged = static function (array $paths, int $limit = 100): void {
     CacheWarmer::forget(CACHE_ROOT);
     CacheOperations::purge(CACHE_ROOT);
     array_map(store(...), $paths);
-    CacheWarmer::queue(CACHE_ROOT, $limit);
+    CacheWarmer::queue(CACHE_ROOT, $limit, ['example.test']);
     CacheOperations::purge(CACHE_ROOT);
 };
 
@@ -292,6 +292,22 @@ check('no more pages than the limit', ['/', '/ca', '/es'], $warm());
 $purged(['/ca'], 0);
 check('without the option nothing is noted', false, is_file($queue));
 
+// Without hosts in the settings, visitors can have pages stored under any name and port.
+$hosts = static function (array $hosts): array {
+    CacheWarmer::forget(CACHE_ROOT);
+    CacheOperations::purge(CACHE_ROOT);
+    foreach (['example.test', 'example.test:8443', '192.0.2.1:6379', 'other.test', 'user@example.test'] as $host) {
+        mkdir(CACHE_ROOT . "/$host/ca", 0755, true);
+        touch(CACHE_ROOT . "/$host/ca/index-https.html");
+    }
+    CacheWarmer::queue(CACHE_ROOT, 100, $hosts);
+
+    return CacheWarmer::pending(CACHE_ROOT);
+};
+check('only the hosts in the settings are noted', ['example.test/ca/index-https.html'], $hosts(['Example.test', 'www.example.test']));
+check('with their ports', ['example.test:8443/ca/index-https.html'], $hosts(['example.test:8443']));
+check('without hosts in the settings, nothing is noted', [], $hosts([]));
+
 // What a visitor has stored meanwhile is not asked for.
 $purged(['/ca', '/es']);
 store('/ca');
@@ -303,12 +319,12 @@ foreach (['mobile/index-mobile-https.html', 'variant/index-https-v-0123456789.ht
     mkdir(CACHE_ROOT . '/example.test/' . dirname($file), 0755, true);
     touch(CACHE_ROOT . '/example.test/' . $file);
 }
-CacheWarmer::queue(CACHE_ROOT, 100);
+CacheWarmer::queue(CACHE_ROOT, 100, ['example.test']);
 CacheOperations::purge(CACHE_ROOT);
 check('mobile pages, variants and pages over HTTP', ['http://example.test/http', '/mobile mobile', '/variant'], $warm());
 CacheOperations::purge(CACHE_ROOT);
 store('/bloc/què fem', 'apache');
-CacheWarmer::queue(CACHE_ROOT, 100);
+CacheWarmer::queue(CACHE_ROOT, 100, ['example.test']);
 CacheOperations::purge(CACHE_ROOT);
 check('names stored for the Apache snippet are encoded in the address', ['/bloc/qu%c3%a8%20fem'], $warm());
 
@@ -344,7 +360,7 @@ check('a task that is always due does not keep it busy', [10, 12], [count(array_
 // Another purge in the middle: what was left and what had been stored are asked for again.
 $answers = ['/b' => static function () use (&$answers): array {
     $answers = [];
-    CacheWarmer::queue(CACHE_ROOT, 100);
+    CacheWarmer::queue(CACHE_ROOT, 100, ['example.test']);
     CacheOperations::purge(CACHE_ROOT);
 
     return [200, '', ''];
@@ -354,7 +370,7 @@ check('a purge in the middle starts again with every page', [['/a', '/b', '/a', 
 $answers = ['/c' => static function () use (&$answers): array {
     $answers = [];
     store('/c');
-    CacheWarmer::queue(CACHE_ROOT, 100);
+    CacheWarmer::queue(CACHE_ROOT, 100, ['example.test']);
     CacheOperations::purge(CACHE_ROOT);
 
     return [404, '', ''];
@@ -381,7 +397,7 @@ $purged(['/a']);
 touch($queue, time() - 3601);
 check('an old list is ignored', [], $warm());
 
-// It asks this server directly; the public address, only if that fails and the host is in the settings.
+// It asks this server directly; the public address, only if that fails.
 $ask = static function (array $answers, array $hosts, string $address = '192.0.2.7', string $url = 'https://example.test/ca'): array {
     HttpFactory::$answers = $answers;
     HttpFactory::$requests = [];
@@ -395,11 +411,15 @@ check('it asks this server directly', [[200, 200], ["$desktop $at", "$mobile $at
 check('an error of the site is an answer of this server, if it had answered before', [[404, 503], ["$desktop $at", "$mobile $at"]], $ask([404, 503], ['example.test']));
 foreach ([0, 403, 502] as $status) {
     check("after $status, the public address", [[200, 200], ["$desktop $at", "$desktop public", "$mobile public"]], $ask([$status, 200, 200], ['example.test']));
-    check("after $status, not the public address of a host that is not in the settings", [[0, 0], ["$desktop $at"]], $ask([$status, 200, 200], ['www.example.test']));
+}
+foreach (['https://other.test/ca', 'https://example.test:6379/ca', 'http://192.0.2.7:6379/ca', 'https://user@example.test:6379/ca'] as $url) {
+    foreach (['192.0.2.7', ''] as $address) {
+        check("it does not ask $url, which is not in the settings" . ($address === '' ? ', at its public address' : ''), [[0, 0], []], $ask([200, 200], ['example.test'], $address, $url));
+    }
 }
 check('without the address of the server, the public one', [[200, 200], ["$desktop public", "$mobile public"]], $ask([200, 200], ['example.test'], ''));
 check('IPv6 and other ports', [[200, 200], ["$desktop example.test:8443:[2001:db8::7]", "$mobile example.test:8443:[2001:db8::7]"]],
-    $ask([200, 200], [], '2001:db8::7', 'https://example.test:8443/ca'));
+    $ask([200, 200], ['example.test:8443'], '2001:db8::7', 'https://example.test:8443/ca'));
 
 // Through the plugin and the console.
 $purged([]);
@@ -409,20 +429,24 @@ dispatch($plugin, saved('com_content.article'));
 dispatch($plugin, saved('com_modules.module', 'onExtensionAfterSave'));
 check('several purges in the same request keep the pages', ['/ca'], $warm());
 store('/ca');
+[$plugin] = plugin('administrator', '/administrator/index.php', ['warm_pages' => '50', 'site_hosts' => '']);
+dispatch($plugin, saved('com_content.article'));
+check('without known hosts the plugin notes nothing', false, is_file($queue));
+store('/ca');
 Factory::$tables['#__extensions'] = [['enabled' => 0]];
 [$plugin] = plugin('administrator', '/administrator/index.php', ['warm_pages' => '50']);
-CacheWarmer::queue(CACHE_ROOT, 50);
+CacheWarmer::queue(CACHE_ROOT, 50, ['example.test']);
 dispatch($plugin, new Event('onTableAfterStore', ['subject' => new \Joomla\CMS\Table\Extension()]));
 check('disabling the plugin forgets the list', false, is_file($queue));
 Factory::$tables = $tables;
 store('/ca');
-CacheWarmer::queue(CACHE_ROOT, 50);
+CacheWarmer::queue(CACHE_ROOT, 50, ['example.test']);
 $warm();
 CacheOperations::remove(CACHE_ROOT, '/nowhere');
 check('uninstalling leaves no list and no lock', false, is_dir(CACHE_ROOT));
 mkdir(CACHE_ROOT);
 store('/ca');
-CacheWarmer::queue(JPATH_ROOT, 50);
+CacheWarmer::queue(JPATH_ROOT, 50, ['example.test']);
 check('nothing is written in the folder of the site', false, is_file(JPATH_ROOT . '/' . CacheWarmer::QUEUE_FILE));
 
 // Another extension purges from the console, where there is no session.

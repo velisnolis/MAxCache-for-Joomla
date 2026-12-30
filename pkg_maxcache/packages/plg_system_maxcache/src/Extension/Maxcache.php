@@ -1158,7 +1158,11 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
 
         if ($root !== '' && CacheOperations::isSafeRoot($root, \defined('JPATH_ROOT') ? JPATH_ROOT : null)) {
             JoomlaCacheCleaner::cleanStructuredData();
-            CacheWarmer::queue($root, (int) $this->params->get('warm_pages', 0));
+            CacheWarmer::queue(
+                $root,
+                (int) $this->params->get('warm_pages', 0),
+                SiteHostDetector::normalizeLineList((string) $this->params->get('site_hosts', ''))
+            );
             $result = CacheOperations::purge($root, \defined('JPATH_ROOT') ? JPATH_ROOT : null);
             $this->warmAfterResponse();
         }

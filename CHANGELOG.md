@@ -9,7 +9,7 @@ GitHub release with the installable ZIP.
   the whole cache, and each page was slow for its first visitor. With the new option **Pages to
   store again after purging**, the site asks for the pages it had stored, one at a time and in
   the background, once nothing has changed for 10 seconds. It is off by default, and needs
-  PHP-FPM or LiteSpeed / CloudLinux LSAPI. See [Warm-up](README.md#warm-up).
+  the **Known Site Hosts** and PHP-FPM or LiteSpeed / CloudLinux LSAPI. See [Warm-up](README.md#warm-up).
 - Purges asked for by another extension from the console, for example in a scheduled task,
   worked but answered with an error.
 
