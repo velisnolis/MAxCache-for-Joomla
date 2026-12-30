@@ -36,6 +36,7 @@ use Vendor\Plugin\System\Maxcache\Support\BuiltInExclusions;
 use Vendor\Plugin\System\Maxcache\Support\BypassCookieNames;
 use Vendor\Plugin\System\Maxcache\Support\CachePathBuilder;
 use Vendor\Plugin\System\Maxcache\Support\CacheOperations;
+use Vendor\Plugin\System\Maxcache\Support\CacheWarmer;
 use Vendor\Plugin\System\Maxcache\Support\DirectoryOperations;
 use Vendor\Plugin\System\Maxcache\Support\HtaccessManager;
 use Vendor\Plugin\System\Maxcache\Support\JoomlaCacheCleaner;
@@ -77,6 +78,7 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
     private ?string $gzipPath = null;
     private string $purgeGeneration = '';
     private ?string $rejectionReason = null;
+    private bool $warming = false;
 
     public function __construct(array $config, ?SiteRouter $router = null)
     {
@@ -473,6 +475,8 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
         ) {
             $this->purgeAfterChange('com_templates');
         }
+
+        $this->warmAfterResponse();
     }
 
     public function onExtensionAfterSave(AfterSaveEvent $event): void
@@ -540,6 +544,7 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
 
         try {
             CacheOperations::purge($root, JPATH_ROOT);
+            CacheWarmer::forget($root);
         } catch (\Throwable $exception) {
             $this->getApplication()->enqueueMessage(
                 'MAx Cache is disabled, but visitors may still get its stored pages. Delete the pages that MAx Cache stored in '
@@ -883,7 +888,10 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
 
     private function clearSnippetStatusCache(): void
     {
-        $this->getApplication()->setUserState(self::SNIPPET_STATUS_CACHE_KEY, null);
+        // The console has no session.
+        if (!$this->getApplication()->isClient('cli')) {
+            $this->getApplication()->setUserState(self::SNIPPET_STATUS_CACHE_KEY, null);
+        }
     }
 
     private function buildCurrentSnippet(): string
@@ -1150,12 +1158,61 @@ final class Maxcache extends CMSPlugin implements SubscriberInterface, Dispatche
 
         if ($root !== '' && CacheOperations::isSafeRoot($root, \defined('JPATH_ROOT') ? JPATH_ROOT : null)) {
             JoomlaCacheCleaner::cleanStructuredData();
+            CacheWarmer::queue($root, (int) $this->params->get('warm_pages', 0));
             $result = CacheOperations::purge($root, \defined('JPATH_ROOT') ? JPATH_ROOT : null);
+            $this->warmAfterResponse();
         }
 
         $this->touchFullPurgeMarker();
 
         return $result;
+    }
+
+    /**
+     * Stores the purged pages again once this request is answered. Any request that reaches Joomla
+     * can do it: the purge may come from the console, or the process that was doing it, be stopped.
+     */
+    private function warmAfterResponse(): void
+    {
+        $root = rtrim((string) $this->params->get('cache_root', '/var/cache/joomla-maxcache'), '/');
+        $server = $this->getApplication()->getInput()->server;
+        $finish = array_values(array_filter(['fastcgi_finish_request', 'litespeed_finish_request'], 'function_exists'))[0] ?? null;
+
+        if (
+            $this->warming
+            || $finish === null
+            || (int) $this->params->get('warm_pages', 0) < 1
+            // The pages it asks for must not start another one.
+            || str_starts_with($server->getString('HTTP_USER_AGENT', ''), CacheWarmer::USER_AGENT)
+            || CacheWarmer::pending($root) === []
+        ) {
+            return;
+        }
+
+        $this->warming = true;
+        $request = CacheWarmer::client(
+            $server->getString('SERVER_ADDR', ''),
+            SiteHostDetector::normalizeLineList((string) $this->params->get('site_hosts', ''))
+        );
+        $sitePath = rtrim(Uri::root(true), '/');
+        $warm = static function () use ($finish, $root, $request, $sitePath): void {
+            try {
+                if (session_status() === PHP_SESSION_ACTIVE) {
+                    session_write_close();
+                }
+
+                $finish();
+                ignore_user_abort(true);
+                \function_exists('set_time_limit') && set_time_limit(0);
+                Factory::getContainer()->get(DatabaseInterface::class)->disconnect();
+                CacheWarmer::run($root, $request, $sitePath);
+            } catch (\Throwable $exception) {
+                // Nobody is waiting: visitors store the pages that are left.
+            }
+        };
+
+        // Registered while the request ends, it runs after everything that others have registered.
+        register_shutdown_function(static fn () => register_shutdown_function($warm));
     }
 
     private function handleScheduledFullRegeneration(): void

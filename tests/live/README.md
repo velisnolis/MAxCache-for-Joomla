@@ -9,7 +9,7 @@ docker/build-package.sh
 tests/live/run.sh
 ```
 
-It takes about four minutes. The package is the one in `.docker-build/`, which must have the
+It takes about seven minutes. The package is the one in `.docker-build/`, which must have the
 current code. Other uses:
 
 ```bash
@@ -31,6 +31,7 @@ tests/live/run.sh --restore
 | `changes` | Visitors see each change of articles, categories, modules, menus, templates, settings and YOOtheme Pro in the other pages; background tasks purge nothing; dates |
 | `accents` | Addresses with accents are stored, served, purged and warmed |
 | `yootheme` | Saving in the YOOtheme Pro builder, if the site has it |
+| `warm` | After a purge, the site stores its pages again without visits |
 | `load` | Saving and purging while others visit the site |
 | `disable` | Five ways of disabling the plugin leave nothing being served |
 | `uninstall` | From the administrator and the console, and with a page that cannot be deleted |

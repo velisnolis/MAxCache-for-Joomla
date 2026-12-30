@@ -187,6 +187,30 @@ namespace Joomla\CMS {
     }
 }
 
+namespace Joomla\CMS\Http {
+    /** Gives the next status of the list; 0 is a connection that fails. */
+    class HttpFactory
+    {
+        /** @var int[] */
+        public static array $answers = [];
+        /** @var array[] Options of each request. */
+        public static array $requests = [];
+
+        public static function getHttp(array $options, ?string $adapter = null): object
+        {
+            self::$requests[] = $options;
+
+            return new class (array_shift(self::$answers)) {
+                public function __construct(private int $status) {}
+                public function get(string $url, array $headers, int $timeout): self { return $this->status > 0 ? $this : throw new \RuntimeException('No answer'); }
+                public function getStatusCode(): int { return $this->status; }
+                public function getHeaderLine(string $name): string { return ''; }
+                public function getBody(): string { return ''; }
+            };
+        }
+    }
+}
+
 namespace Joomla\CMS\Session {
     class Session
     {

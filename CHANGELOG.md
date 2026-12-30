@@ -3,6 +3,16 @@
 Release notes for MAxCache for Joomla, newest first. Each version is published as a
 GitHub release with the installable ZIP.
 
+## 0.1.51
+
+- **Pages can be stored again by themselves after a purge.** Since 0.1.49 every change empties
+  the whole cache, and each page was slow for its first visitor. With the new option **Pages to
+  store again after purging**, the site asks for the pages it had stored, one at a time and in
+  the background, once nothing has changed for 10 seconds. It is off by default, and needs
+  PHP-FPM or LiteSpeed / CloudLinux LSAPI. See [Warm-up](README.md#warm-up).
+- Purges asked for by another extension from the console, for example in a scheduled task,
+  worked but answered with an error.
+
 ## 0.1.50
 
 - **Clearing the cache of Joomla no longer deletes the backups of `.htaccess`.** The plugin

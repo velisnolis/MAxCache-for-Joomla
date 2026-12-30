@@ -14,6 +14,7 @@ use Vendor\Plugin\System\Maxcache\Support\BuiltInExclusions;
 use Vendor\Plugin\System\Maxcache\Support\BypassCookieNames;
 use Vendor\Plugin\System\Maxcache\Support\CacheOperations;
 use Vendor\Plugin\System\Maxcache\Support\CachePathBuilder;
+use Vendor\Plugin\System\Maxcache\Support\CacheWarmer;
 use Vendor\Plugin\System\Maxcache\Support\DirectoryOperations;
 use Vendor\Plugin\System\Maxcache\Support\HtaccessManager;
 use Vendor\Plugin\System\Maxcache\Support\JoomlaCacheCleaner;
@@ -175,6 +176,7 @@ final class MaxcacheState
                 'path_mode' => (string) ($params['path_mode'] ?? 'host-sef'),
                 'vary_language' => (bool) ($params['vary_language'] ?? false),
                 'purge_strategy' => (string) ($params['purge_strategy'] ?? 'targeted'),
+                'warm_pages' => (int) ($params['warm_pages'] ?? 0),
                 'cache_form_pages' => (bool) ($params['cache_form_pages'] ?? false),
                 'server_snippet_mode' => (string) ($params['server_snippet_mode'] ?? 'apache'),
                 'site_hosts' => $this->normalizeLines((string) ($params['site_hosts'] ?? '')),
@@ -210,6 +212,12 @@ final class MaxcacheState
         $cache = $snapshot['cache'];
         $this->loadSystemSupport();
         JoomlaCacheCleaner::cleanStructuredData();
+
+        if ($snapshot['enabled']) {
+            // The next visit that reaches Joomla stores them again after its answer.
+            CacheWarmer::queue((string) $cache['root'], $snapshot['configuration']['warm_pages']);
+        }
+
         $result = CacheOperations::purge((string) $cache['root'], JPATH_ROOT);
         $cleanedCaches = count(array_filter(
             JoomlaCacheCleaner::clean(),
@@ -393,6 +401,7 @@ final class MaxcacheState
     {
         $classes = [
             CacheOperations::class => 'CacheOperations.php',
+            CacheWarmer::class => 'CacheWarmer.php',
             CachePathBuilder::class => 'CachePathBuilder.php',
             DirectoryOperations::class => 'DirectoryOperations.php',
             JoomlaCacheCleaner::class => 'JoomlaCacheCleaner.php',

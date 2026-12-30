@@ -11,6 +11,7 @@ use Joomla\CMS\Event\Application\AfterRouteEvent;
 use Joomla\CMS\Event\Application\BeforeRespondEvent;
 use Joomla\CMS\Event\Model\AfterSaveEvent;
 use Joomla\CMS\Factory;
+use Joomla\CMS\Http\HttpFactory;
 use Joomla\CMS\Uri\Uri;
 use Joomla\Event\Event;
 use MaxcacheTests\Application;
@@ -22,6 +23,7 @@ use Vendor\Plugin\System\Maxcache\Extension\Maxcache;
 use Vendor\Plugin\System\Maxcache\Support\AtomicFileWriter;
 use Vendor\Plugin\System\Maxcache\Support\CacheOperations;
 use Vendor\Plugin\System\Maxcache\Support\CachePathBuilder;
+use Vendor\Plugin\System\Maxcache\Support\CacheWarmer;
 use Vendor\Plugin\System\Maxcache\Support\DirectoryOperations;
 
 define('_JEXEC', 1);
@@ -246,6 +248,188 @@ CacheOperations::purge(CACHE_ROOT);
 Factory::$tables = null;
 check('without a database the visit goes on', [false, false], [$visit(), is_file($next)]);
 Factory::$tables = $tables;
+
+// Storing the purged pages again. The server is a function that answers and stores as Joomla would.
+$queue = CACHE_ROOT . '/' . CacheWarmer::QUEUE_FILE;
+$asked = [];
+$answers = [];
+$server = static function (string $url, bool $mobile) use (&$asked, &$answers): array {
+    $asked[] = str_replace('https://example.test', '', $url) . ($mobile ? ' mobile' : '');
+    $path = (string) parse_url($url, PHP_URL_PATH);
+    $answer = $answers[$path] ?? [200, '', ''];
+    $answer = $answer instanceof \Closure ? $answer() : $answer;
+    if ($answer[0] === 200 && !str_contains($url, '?')) {
+        $file = store($path);
+        if ($mobile) {
+            rename($file, dirname($file) . '/index-mobile-https.html');
+        }
+    }
+
+    return $answer;
+};
+$warm = static function (string $sitePath = '') use (&$asked, $server): array {
+    $asked = [];
+    CacheWarmer::run(CACHE_ROOT, $server, $sitePath, 0);
+
+    return $asked;
+};
+/** Leaves these pages purged and waiting. */
+$purged = static function (array $paths, int $limit = 100): void {
+    CacheWarmer::forget(CACHE_ROOT);
+    CacheOperations::purge(CACHE_ROOT);
+    array_map(store(...), $paths);
+    CacheWarmer::queue(CACHE_ROOT, $limit);
+    CacheOperations::purge(CACHE_ROOT);
+};
+
+$purged(['/ca/noticies/hola-mon', '/ca/formaci%C3%B3', '/', '/ca']);
+check('the list of pages is not a stored page', 0, CacheOperations::stats(CACHE_ROOT)['files']);
+check('the pages are stored again, home pages and sections first', ['/', '/ca', '/ca/formaci%c3%b3', '/ca/noticies/hola-mon'], $warm());
+check('all of them are where the server looks', 4, CacheOperations::stats(CACHE_ROOT)['files']);
+check('afterwards nothing is waiting', [false, []], [is_file($queue), $warm()]);
+$purged(['/ca/noticies/hola-mon', '/ca', '/', '/es'], 3);
+check('no more pages than the limit', ['/', '/ca', '/es'], $warm());
+$purged(['/ca'], 0);
+check('without the option nothing is noted', false, is_file($queue));
+
+// What a visitor has stored meanwhile is not asked for.
+$purged(['/ca', '/es']);
+store('/ca');
+check('a page that is stored already is not asked for', ['/es'], $warm());
+
+// The name of the file says how it was asked for.
+CacheOperations::purge(CACHE_ROOT);
+foreach (['mobile/index-mobile-https.html', 'variant/index-https-v-0123456789.html', 'http/index.html', 'gzip/index-https.html_gzip'] as $file) {
+    mkdir(CACHE_ROOT . '/example.test/' . dirname($file), 0755, true);
+    touch(CACHE_ROOT . '/example.test/' . $file);
+}
+CacheWarmer::queue(CACHE_ROOT, 100);
+CacheOperations::purge(CACHE_ROOT);
+check('mobile pages, variants and pages over HTTP', ['http://example.test/http', '/mobile mobile', '/variant'], $warm());
+CacheOperations::purge(CACHE_ROOT);
+store('/bloc/què fem', 'apache');
+CacheWarmer::queue(CACHE_ROOT, 100);
+CacheOperations::purge(CACHE_ROOT);
+check('names stored for the Apache snippet are encoded in the address', ['/bloc/qu%c3%a8%20fem'], $warm());
+
+// Joomla decides whether an address ends with a slash; the folder is the same.
+$answers = ['/ca' => [301, 'https://example.test/ca/', ''], '/es' => [301, '/es/', ''], '/old' => [301, 'https://example.test/new', '']];
+$purged(['/ca', '/es', '/old']);
+check('only a final slash is followed', ['/ca', '/ca/', '/es', '/es/', '/old'], $warm());
+
+// Pages that are gone do not stop the others; a server that refuses does.
+$answers = array_fill_keys(['/a', '/b', '/c', '/d'], [404, '', '']);
+$purged(['/a', '/b', '/c', '/d', '/e']);
+check('deleted pages do not stop the rest', ['/a', '/b', '/c', '/d', '/e'], $warm());
+foreach ([0, 403, 429, 500, 503, 508] as $status) {
+    $answers = array_fill_keys(['/a', '/b', '/c', '/d'], [$status, '', '']);
+    $purged(['/a', '/b', '/c', '/d', '/e']);
+    check("after three answers $status in a row it gives up", [['/a', '/b', '/c'], false], [$warm(), is_file($queue)]);
+}
+$answers = ['/a' => [500, '', ''], '/b' => [500, '', ''], '/d' => [500, '', '']];
+$purged(['/a', '/b', '/c', '/d', '/e']);
+check('single errors do not stop it', ['/a', '/b', '/c', '/d', '/e'], $warm());
+
+// Joomla asks browsers to run its scheduled tasks. A stored page would ask every visitor.
+$due = 2;
+$page = static function () use (&$due): array { return [200, '', $due > 0 ? '{"plg_system_schedulerunner":{"interval":300}}' : '']; };
+$answers = ['/sub/ca' => $page, '/sub/es' => $page, '/sub/index.php' => static function () use (&$due): array { --$due; return [200, '', '']; }];
+$task = '/sub/index.php?option=com_ajax&format=raw&plugin=RunSchedulerLazy&group=system&nolangfilter=1';
+$purged(['/sub/ca', '/sub/es']);
+check('the tasks that are due run first, and the pages are stored without them', ['/sub/ca', $task, '/sub/ca', $task, '/sub/ca', '/sub/es'], $warm('/sub'));
+$due = 1000;
+$purged(['/sub/ca', '/sub/es']);
+check('a task that is always due does not keep it busy', [10, 12], [count(array_keys($warm('/sub'), $task, true)), count(array_diff($asked, [$task]))]);
+
+// Another purge in the middle: what was left and what had been stored are asked for again.
+$answers = ['/b' => static function () use (&$answers): array {
+    $answers = [];
+    CacheWarmer::queue(CACHE_ROOT, 100);
+    CacheOperations::purge(CACHE_ROOT);
+
+    return [200, '', ''];
+}];
+$purged(['/a', '/b', '/c']);
+check('a purge in the middle starts again with every page', [['/a', '/b', '/a', '/c'], 3], [$warm(), CacheOperations::stats(CACHE_ROOT)['files']]);
+$answers = ['/c' => static function () use (&$answers): array {
+    $answers = [];
+    store('/c');
+    CacheWarmer::queue(CACHE_ROOT, 100);
+    CacheOperations::purge(CACHE_ROOT);
+
+    return [404, '', ''];
+}];
+$purged(['/a', '/b', '/c']);
+check('also when it comes with the last page', [['/a', '/b', '/c', '/a', '/b', '/c'], 3], [$warm(), CacheOperations::stats(CACHE_ROOT)['files']]);
+$answers = ['/b' => static function (): array {
+    CacheOperations::purge(CACHE_ROOT);
+    CacheWarmer::forget(CACHE_ROOT);
+
+    return [200, '', ''];
+}];
+$purged(['/a', '/b', '/c']);
+check('disabling the plugin in the middle stops it', ['/a', '/b'], $warm());
+$answers = [];
+
+$purged(['/a']);
+$other = fopen(CACHE_ROOT . '/' . CacheWarmer::LOCK_FILE, 'c');
+flock($other, LOCK_EX);
+check('two processes do not do the same work', [[], true], [$warm(), is_file($queue)]);
+fclose($other);
+check('what a stopped process left is finished by the next', ['/a'], $warm());
+$purged(['/a']);
+touch($queue, time() - 3601);
+check('an old list is ignored', [], $warm());
+
+// It asks this server directly; the public address, only if that fails and the host is in the settings.
+$ask = static function (array $answers, array $hosts, string $address = '192.0.2.7', string $url = 'https://example.test/ca'): array {
+    HttpFactory::$answers = $answers;
+    HttpFactory::$requests = [];
+    $client = CacheWarmer::client($address, $hosts);
+    $status = [$client($url, false)[0], $client($url, true)[0]];
+
+    return [$status, array_map(static fn (array $request): string => $request['userAgent'] . ' ' . ($request['transport.curl'][CURLOPT_RESOLVE][0] ?? 'public'), HttpFactory::$requests)];
+};
+[$desktop, $mobile, $at] = ['MAxCache-Warm/1', 'MAxCache-Warm/1 (Mobile)', 'example.test:443:192.0.2.7'];
+check('it asks this server directly', [[200, 200], ["$desktop $at", "$mobile $at"]], $ask([200, 200], ['example.test']));
+check('an error of the site is an answer of this server, if it had answered before', [[404, 503], ["$desktop $at", "$mobile $at"]], $ask([404, 503], ['example.test']));
+foreach ([0, 403, 502] as $status) {
+    check("after $status, the public address", [[200, 200], ["$desktop $at", "$desktop public", "$mobile public"]], $ask([$status, 200, 200], ['example.test']));
+    check("after $status, not the public address of a host that is not in the settings", [[0, 0], ["$desktop $at"]], $ask([$status, 200, 200], ['www.example.test']));
+}
+check('without the address of the server, the public one', [[200, 200], ["$desktop public", "$mobile public"]], $ask([200, 200], ['example.test'], ''));
+check('IPv6 and other ports', [[200, 200], ["$desktop example.test:8443:[2001:db8::7]", "$mobile example.test:8443:[2001:db8::7]"]],
+    $ask([200, 200], [], '2001:db8::7', 'https://example.test:8443/ca'));
+
+// Through the plugin and the console.
+$purged([]);
+store('/ca');
+[$plugin] = plugin('administrator', '/administrator/index.php', ['warm_pages' => '50']);
+dispatch($plugin, saved('com_content.article'));
+dispatch($plugin, saved('com_modules.module', 'onExtensionAfterSave'));
+check('several purges in the same request keep the pages', ['/ca'], $warm());
+store('/ca');
+Factory::$tables['#__extensions'] = [['enabled' => 0]];
+[$plugin] = plugin('administrator', '/administrator/index.php', ['warm_pages' => '50']);
+CacheWarmer::queue(CACHE_ROOT, 50);
+dispatch($plugin, new Event('onTableAfterStore', ['subject' => new \Joomla\CMS\Table\Extension()]));
+check('disabling the plugin forgets the list', false, is_file($queue));
+Factory::$tables = $tables;
+store('/ca');
+CacheWarmer::queue(CACHE_ROOT, 50);
+$warm();
+CacheOperations::remove(CACHE_ROOT, '/nowhere');
+check('uninstalling leaves no list and no lock', false, is_dir(CACHE_ROOT));
+mkdir(CACHE_ROOT);
+store('/ca');
+CacheWarmer::queue(JPATH_ROOT, 50);
+check('nothing is written in the folder of the site', false, is_file(JPATH_ROOT . '/' . CacheWarmer::QUEUE_FILE));
+
+// Another extension purges from the console, where there is no session.
+store('/ca');
+[$plugin, $app] = plugin('cli');
+dispatch($plugin, $event = new Event('onMaxcachePurgeAll', ['result' => null]));
+check('a purge asked for from the console says that it worked', [true, null, []], [$event->getArgument('result')['removed'] ?? null, $event->getArgument('result')['error'] ?? null, $app->userState]);
 
 // Joomla would hand its stored copy of the old structured data to the next page.
 Factory::$cleanedCacheGroups = [];
