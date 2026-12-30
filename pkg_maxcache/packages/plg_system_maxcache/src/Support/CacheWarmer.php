@@ -20,7 +20,10 @@ use Joomla\CMS\Http\HttpFactory;
 final class CacheWarmer
 {
     public const QUEUE_FILE = '.warm';
+    /** Held by the process that stores the pages. */
     public const LOCK_FILE = '.warm-lock';
+    /** Held for a moment, to write the list or to delete it. */
+    public const QUEUE_LOCK_FILE = '.warm-queue-lock';
     public const USER_AGENT = 'MAxCache-Warm/1';
 
     /** Editors save several times in a row: start once nothing has changed for this long. */
@@ -43,6 +46,8 @@ final class CacheWarmer
             return;
         }
 
+        // A process that is finishing stores pages that this list may miss: it cannot delete its own yet.
+        $lock = self::lockQueue($root);
         $pages = [];
 
         try {
@@ -78,6 +83,21 @@ final class CacheWarmer
         // Home pages and sections first.
         usort($pages, static fn (string $a, string $b): int => [substr_count($a, '/'), $a] <=> [substr_count($b, '/'), $b]);
         AtomicFileWriter::write($root . '/' . self::QUEUE_FILE, implode("\n", \array_slice($pages, 0, $limit)), 0600);
+        // A process that is finishing deletes its list unless the generation is another one. The purge
+        // renews it too, but later.
+        CacheOperations::renewGeneration($root);
+    }
+
+    /** @return resource|false Open file: the lock ends when it is closed or forgotten. */
+    private static function lockQueue(string $root)
+    {
+        $lock = @fopen($root . '/' . self::QUEUE_LOCK_FILE, 'c');
+
+        if ($lock !== false) {
+            flock($lock, LOCK_EX);
+        }
+
+        return $lock;
     }
 
     /** @return string[] Pages to store, relative to the cache root. */
@@ -158,11 +178,15 @@ final class CacheWarmer
             }
 
             // The list can be of a purge that came with the last page.
+            $queueLock = self::lockQueue($root);
+
             if (CacheOperations::generation($root) === $generation) {
                 self::forget($root);
 
                 return;
             }
+
+            unset($queueLock);
         }
     }
 

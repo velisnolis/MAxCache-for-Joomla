@@ -13,7 +13,12 @@ final class CacheOperations
 {
     private const GENERATION_FILE = '.generation';
     /** Kept by purges. */
-    private const OWN_FILES = [self::GENERATION_FILE, CacheWarmer::QUEUE_FILE, CacheWarmer::LOCK_FILE];
+    private const OWN_FILES = [
+        self::GENERATION_FILE,
+        CacheWarmer::QUEUE_FILE,
+        CacheWarmer::LOCK_FILE,
+        CacheWarmer::QUEUE_LOCK_FILE,
+    ];
 
     /**
      * @return array{exists: bool, files: int, bytes: int}

@@ -377,6 +377,30 @@ $answers = ['/c' => static function () use (&$answers): array {
 }];
 $purged(['/a', '/b', '/c']);
 check('also when it comes with the last page', [['/a', '/b', '/c', '/a', '/b', '/c'], 3], [$warm(), CacheOperations::stats(CACHE_ROOT)['files']]);
+// The list comes with a new generation, before the purge: the process that is finishing must not take it for its own.
+store('/a');
+$generation = CacheOperations::generation(CACHE_ROOT);
+CacheWarmer::queue(CACHE_ROOT, 100, ['example.test']);
+check('noting the pages counts as a change already', true, $generation !== CacheOperations::generation(CACHE_ROOT));
+/** Seconds that something takes while another process has the list for one second. */
+$whileLocked = static function (callable $do): float {
+    $code = '$file = fopen($argv[1], "c"); flock($file, LOCK_EX); echo "x"; fflush(STDOUT); sleep(1);';
+    $other = proc_open([PHP_BINARY, '-r', $code, CACHE_ROOT . '/' . CacheWarmer::QUEUE_LOCK_FILE], [1 => ['pipe', 'w']], $pipes);
+    fread($pipes[1], 1);
+    $start = microtime(true);
+    $do();
+    $seconds = microtime(true) - $start;
+    proc_close($other);
+
+    return $seconds;
+};
+CacheOperations::purge(CACHE_ROOT);
+check('purges keep the locks: another process may be waiting for them', [true, true],
+    [is_file(CACHE_ROOT . '/' . CacheWarmer::LOCK_FILE), is_file(CACHE_ROOT . '/' . CacheWarmer::QUEUE_LOCK_FILE)]);
+store('/a');
+check('two purges do not write the list at once', true, $whileLocked(static fn () => CacheWarmer::queue(CACHE_ROOT, 100, ['example.test'])) > 0.8);
+$purged(['/a']);
+check('the list is not deleted while a purge writes it', [true, false], [$whileLocked($warm) > 0.8, is_file($queue)]);
 $answers = ['/b' => static function (): array {
     CacheOperations::purge(CACHE_ROOT);
     CacheWarmer::forget(CACHE_ROOT);
