@@ -235,25 +235,14 @@ final class AdminToolsManager
     {
         $date = (new Date())->format('Ymd-His');
 
-        return self::getBackupDirectory() . '/admintools-footer.' . $date . '.' . bin2hex(random_bytes(4)) . '.bak';
+        return BackupDirectory::ensure() . '/admintools-footer.' . $date . '.' . bin2hex(random_bytes(4)) . '.bak';
     }
 
     private static function buildExceptionDirsBackupPath(): string
     {
         $date = (new Date())->format('Ymd-His');
 
-        return self::getBackupDirectory() . '/admintools-exceptiondirs.' . $date . '.' . bin2hex(random_bytes(4)) . '.bak';
-    }
-
-    private static function getBackupDirectory(): string
-    {
-        $dir = JPATH_ROOT . '/administrator/cache/maxcache-backups';
-
-        if (!DirectoryOperations::ensure($dir)) {
-            throw new \RuntimeException('Could not create backup directory: ' . $dir);
-        }
-
-        return $dir;
+        return BackupDirectory::ensure() . '/admintools-exceptiondirs.' . $date . '.' . bin2hex(random_bytes(4)) . '.bak';
     }
 
     private static function writeBackup(string $path, string $contents): void

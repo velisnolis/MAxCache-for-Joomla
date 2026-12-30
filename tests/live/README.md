@@ -24,6 +24,7 @@ tests/live/run.sh --restore
 | --- | --- |
 | `install` | A new installation, its settings form, and the rules applied with the button |
 | `update` | From the previous release, with the plugin enabled and disabled |
+| `backups` | Clearing the cache of Joomla keeps the copies of `.htaccess` |
 | `devices` | Six devices get the stored page, in both server modes |
 | `index.php` | The home page is never the answer to another address |
 | `purge` | Saving an article renews its pages and the blogs, with six forms of URLs and languages |

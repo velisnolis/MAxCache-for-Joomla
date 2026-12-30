@@ -3,6 +3,15 @@
 Release notes for MAxCache for Joomla, newest first. Each version is published as a
 GitHub release with the installable ZIP.
 
+## 0.1.50
+
+- **Clearing the cache of Joomla no longer deletes the backups of `.htaccess`.** The plugin
+  saves one before each change of the server rules, and kept them in `administrator/cache`,
+  where **Clear Cache** deletes all of them and **Clear Expired Cache** those older than the
+  cache time. They are now in `administrator/maxcache-backups`, which visitors cannot read.
+- Updating moves the existing ones there, with anything else kept in that folder. If some
+  cannot be moved, the update says so and leaves them where they were.
+
 ## 0.1.49
 
 - **Visitors see every change.** Saving an article only renewed its own pages: blogs, modules

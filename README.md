@@ -377,7 +377,7 @@ plugin does.
   MAx Cache Fragment module with the modules created from it. With
   Admin Tools, the block and the folder exception are taken out of its settings and the
   block out of `.htaccess`, without rebuilding the file. The backups of `.htaccess` stay in
-  `administrator/cache/maxcache-backups`.
+  `administrator/maxcache-backups`.
 - **Disabling it without Joomla**, for example in the database or with a tool that writes
   there, runs no plugin code and the stored pages stay. Run
   `php cli/joomla.php maxcache:purge --confirm` afterwards; `maxcache:diagnose` reports

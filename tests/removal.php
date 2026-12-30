@@ -233,7 +233,7 @@ check('uninstalling does not create one', false, file_exists(HTACCESS));
 // Joomla goes on with the uninstall whatever happens here: say what is left.
 storedPage();
 file_put_contents(HTACCESS, $rules . "\n" . $block . "\n");
-$backups = JPATH_CACHE . '/maxcache-backups';
+$backups = JPATH_ADMINISTRATOR . '/maxcache-backups';
 DirectoryOperations::delete($backups);
 file_put_contents($backups, 'not a directory');
 [$result, $messages] = uninstall();
@@ -273,6 +273,56 @@ foreach ([0 => false, 1 => true] as $enabled => $kept) {
     clearstatcache();
     check('updating keeps the stored pages only if the plugin is enabled: ' . $enabled, $kept, is_file(PAGE));
 }
+
+// Clearing the cache of Joomla deletes what is in administrator/cache, where versions before 0.1.50 kept the backups.
+$old = JPATH_CACHE . '/maxcache-backups';
+
+/** @return array{array, array<string, string>, array<string, string>, bool} Messages, and the files in the new folder and in the old one. */
+function updated(string $type = 'update'): array
+{
+    global $old, $backups;
+    inDatabase(1);
+    [, $app] = plugin('administrator');
+    (new \Pkg_MaxcacheInstallerScript())->postflight($type, null);
+    clearstatcache();
+    $read = static fn (string $folder): array => array_map('file_get_contents', array_combine(array_map('basename', glob($folder . '/*')), glob($folder . '/*')));
+
+    return [array_column($app->messages, 1), $read($backups), $read($old), is_dir($old)];
+}
+
+DirectoryOperations::delete($backups);
+check('updating without backups creates no folder', [[[], [], [], false], false], [updated(), is_dir($backups)]);
+
+file_put_contents(HTACCESS, $rules);
+HtaccessManager::applySnippet($snippet);
+$copies = array_map('file_get_contents', glob($backups . '/htaccess.*.bak'));
+check('applying the block keeps a copy outside the cache of Joomla', [[$rules], false], [$copies, file_exists($old)]);
+
+DirectoryOperations::delete($backups);
+mkdir($old);
+check('updating removes an empty folder of backups', [[[], [], [], false], false], [updated(), is_dir($backups)]);
+
+mkdir($old);
+file_put_contents($old . '/htaccess.1.bak', 'one');
+file_put_contents($old . '/by-hand.tgz', 'two');
+touch($old . '/by-hand.tgz', 1_000_000_000);
+check('updating moves the backups and whatever is with them', [[], ['by-hand.tgz' => 'two', 'htaccess.1.bak' => 'one'], [], false], updated());
+check('they keep their date', 1_000_000_000, filemtime($backups . '/by-hand.tgz'));
+check('their folder is private', 0, fileperms($backups) & 0007);
+check('Apache is told not to serve them', "Require all denied\n<IfModule mod_rewrite.c>\n    RewriteEngine On\n    RewriteRule ^ - [F]\n</IfModule>\n", @file_get_contents($backups . '/.htaccess'));
+
+mkdir($old);
+file_put_contents($old . '/htaccess.1.bak', 'another');
+file_put_contents($old . '/htaccess.2.bak', 'three');
+check('a backup is never overwritten, and the one left is reported',
+    [['warning'], ['by-hand.tgz' => 'two', 'htaccess.1.bak' => 'one', 'htaccess.2.bak' => 'three'], ['htaccess.1.bak' => 'another'], true], updated());
+
+DirectoryOperations::delete($backups);
+file_put_contents($backups, 'not a directory');
+[$messages, , $left] = updated();
+check('backups that cannot be moved stay where they were', [['warning'], ['htaccess.1.bak' => 'another']], [$messages, $left]);
+unlink($backups);
+check('a new installation does not look for them', [[], [], ['htaccess.1.bak' => 'another'], true], updated('install'));
 
 echo 'Removal tests: ' . $assertions . " assertions\n";
 if ($failures !== []) {

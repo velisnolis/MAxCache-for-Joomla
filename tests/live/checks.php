@@ -67,15 +67,46 @@ $groups['update'] = static function (): void {
         checkStatic("$state, previous release", '/');
         sql("UPDATE #__extensions SET enabled = $enabled WHERE " . PLUGIN);
         $rules = file_get_contents(HTACCESS);
+        $copies = backups();
+        check("$state: the previous release kept copies of .htaccess", $copies !== []);
         $settings = value('SELECT params FROM #__extensions WHERE ' . PLUGIN);
         install('package.zip');
         check("$state: the update keeps the settings", value('SELECT params FROM #__extensions WHERE ' . PLUGIN) === $settings);
         check("$state: the update keeps .htaccess", file_get_contents(HTACCESS) === $rules);
+        check("$state: the update keeps the copies of .htaccess", backups() === $copies, implode(' ', array_keys(backups())));
+        check("$state: none is left in the cache of Joomla", !file_exists(SITE_ROOT . '/administrator/cache/maxcache-backups'));
         check("$state: the update keeps the plugin $state", (int) value('SELECT enabled FROM #__extensions WHERE ' . PLUGIN) === $enabled);
         check("$state: the server rules are up to date", status() === 'applied', status());
         check("$state: stored pages after the update", count(stored()) === $enabled, implode(' ', stored()));
         check("$state: the home page is served by " . ($enabled ? 'the server' : 'Joomla'), visit('/')->isStatic() === (bool) $enabled);
     }
+};
+
+// Joomla deletes what it finds in its cache folder: everything, or the files older than the cache time.
+$groups['backups'] = static function (): void {
+    foreach (['purge' => 'Clear Expired Cache', 'deleteAll' => 'Clear Cache'] as $task => $button) {
+        // Other rules, so that they are applied again and there is a new copy.
+        prepare(['server_snippet_mode' => $task === 'purge' ? 'apache' : 'mod_maxcache']);
+        $copies = backups();
+        check("before $button: there are copies of .htaccess", $copies !== []);
+        $witness = SITE_ROOT . '/administrator/cache/mx-witness/old.php';
+        is_dir(dirname($witness)) || mkdir(dirname($witness));
+        file_put_contents($witness, 'x');
+        foreach ([$witness, ...backupFiles()] as $file) {
+            touch($file, time() - 30 * 86400);
+        }
+        $message = task(['option' => 'com_cache', 'task' => $task]);
+        clearstatcache();
+        check("$button: Joomla empties its cache", !file_exists($witness), $message);
+        check("$button: the copies of .htaccess are kept", backups() === $copies, implode(' ', array_keys(backups())));
+    }
+    // As on servers where the permissions of the folder do not stop Apache.
+    $file = backupFiles()[0] ?? SITE_ROOT . '/none';
+    chmod(dirname($file), 0755);
+    chmod($file, 0644);
+    $page = visit(substr($file, strlen(SITE_ROOT)));
+    // 404 where the server sends its own 403 page through the rules of Joomla.
+    check('visitors cannot read the copies', in_array($page->code, [403, 404], true) && !str_contains($page->body, trim((string) file_get_contents($file))), $page->served());
 };
 
 $groups['devices'] = static function (): void {
