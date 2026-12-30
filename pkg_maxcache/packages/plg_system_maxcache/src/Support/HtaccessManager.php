@@ -215,18 +215,7 @@ final class HtaccessManager
     {
         $date = (new Date())->format('Ymd-His');
 
-        return self::getBackupDirectory() . '/htaccess.' . $date . '.bak';
-    }
-
-    private static function getBackupDirectory(): string
-    {
-        $dir = JPATH_ROOT . '/administrator/cache/maxcache-backups';
-
-        if (!DirectoryOperations::ensure($dir)) {
-            throw new \RuntimeException('Could not create backup directory: ' . $dir);
-        }
-
-        return $dir;
+        return BackupDirectory::ensure() . '/htaccess.' . $date . '.bak';
     }
 
     public static function applySnippet(string $snippet): array

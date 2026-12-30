@@ -18,6 +18,7 @@ const FOLDERS = [
     'media/plg_system_maxcache',
     'media/mod_maxcache_fragment',
     'administrator/manifests/packages',
+    'administrator/maxcache-backups',
     'administrator/cache', // With the class map of Joomla: without it, a restored plugin is not found.
     'cache',
     'language/ca-ES',

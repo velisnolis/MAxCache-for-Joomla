@@ -292,6 +292,24 @@ function stored(string $extension = '.html'): array
     return $files;
 }
 
+/** @return string[] Copies of .htaccess, where this version keeps them or where versions before 0.1.50 did. */
+function backupFiles(): array
+{
+    clearstatcache();
+
+    return glob(SITE_ROOT . '/administrator/{,cache/}maxcache-backups/*', GLOB_BRACE);
+}
+
+/** @return array<string, string> Name and checksum of each copy. */
+function backups(): array
+{
+    $files = backupFiles();
+    $backups = array_combine(array_map('basename', $files), array_map('md5_file', $files));
+    ksort($backups);
+
+    return $backups;
+}
+
 function purge(): void
 {
     mustConsole('maxcache:purge', '--confirm');

@@ -82,7 +82,7 @@ namespace {
     define('JPATH_ROOT', sys_get_temp_dir() . '/maxcache-admintools-' . bin2hex(random_bytes(8)));
     define('JPATH_ADMINISTRATOR', JPATH_ROOT . '/administrator');
 
-    foreach (['DirectoryOperations', 'CachePathHelper', 'HtaccessManager', 'AdminToolsManager'] as $helper) {
+    foreach (['DirectoryOperations', 'BackupDirectory', 'CachePathHelper', 'HtaccessManager', 'AdminToolsManager'] as $helper) {
         require_once __DIR__ . '/../pkg_maxcache/packages/plg_system_maxcache/src/Support/' . $helper . '.php';
     }
     DirectoryOperations::ensure(JPATH_ADMINISTRATOR . '/components/com_admintools');
@@ -229,7 +229,7 @@ namespace {
     verify('and are applied', ['set', 'set', 'make'], array_column(AdminToolsFixture::$commands, 0));
     AdminToolsFixture::$commands = [];
 
-    $backupDir = JPATH_ADMINISTRATOR . '/cache/maxcache-backups';
+    $backupDir = JPATH_ADMINISTRATOR . '/maxcache-backups';
     DirectoryOperations::delete($backupDir);
     file_put_contents($backupDir, 'block directory creation');
     verify('backup failure stops apply', true, str_contains(failure(static fn () => AdminToolsManager::applySnippet($snippet, $root)), 'backup directory'));

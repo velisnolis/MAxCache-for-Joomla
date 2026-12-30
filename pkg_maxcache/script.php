@@ -10,6 +10,7 @@
 use Joomla\CMS\Factory;
 use Joomla\CMS\Installer\InstallerScript;
 use Joomla\Database\DatabaseInterface;
+use Vendor\Plugin\System\Maxcache\Support\BackupDirectory;
 use Vendor\Plugin\System\Maxcache\Support\CacheOperations;
 use Vendor\Plugin\System\Maxcache\Support\Uninstaller;
 
@@ -25,6 +26,7 @@ final class Pkg_MaxcacheInstallerScript extends InstallerScript
     {
         $this->applyDetectedLanguageDefaults($type);
         $this->removeUnservedPages($type);
+        $this->rescueBackups($type);
         $this->enableCompanionPlugins($type);
         $this->moveMaxcachePluginToLast();
         $this->invalidatePluginMetadataCache($type);
@@ -197,6 +199,23 @@ final class Pkg_MaxcacheInstallerScript extends InstallerScript
         } catch (\Throwable $exception) {
             Factory::getApplication()->enqueueMessage(
                 'MAx Cache could not remove the pages stored by an earlier version. Purge the whole cache: ' . $exception->getMessage(),
+                'warning'
+            );
+        }
+    }
+
+    private function rescueBackups(string $type): void
+    {
+        if ($type !== 'update') {
+            return;
+        }
+
+        try {
+            BackupDirectory::rescue();
+        } catch (\Throwable $exception) {
+            Factory::getApplication()->enqueueMessage(
+                'MAx Cache could not move all its copies of .htaccess out of the cache of Joomla, which deletes them when it is cleared. '
+                    . 'Move them by hand. ' . $exception->getMessage(),
                 'warning'
             );
         }
